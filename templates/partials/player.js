@@ -108,7 +108,8 @@
     let advanceMode = localStorage.getItem(SETTING_ADVANCE_KEY) || 'auto';
     if (advanceMode !== 'auto' && advanceMode !== 'manual') advanceMode = 'auto';
     let breatherEnabled = localStorage.getItem(SETTING_BREATHER_KEY) === 'true';
-    let grayscaleMode = localStorage.getItem(SETTING_GRAYSCALE_KEY) === 'true';
+    // Grayscale is on by default; only an explicitly saved 'false' turns it off.
+    let grayscaleMode = localStorage.getItem(SETTING_GRAYSCALE_KEY) !== 'false';
     let hideRanksMode = localStorage.getItem(SETTING_HIDE_RANKS_KEY) === 'true';
     let sortOrder = localStorage.getItem(SETTING_SORT_ORDER_KEY) || 'rank';
 

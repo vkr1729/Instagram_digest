@@ -11,7 +11,7 @@ public struct GridView: View {
     public var freshnessCaption: String = ""
     public var hideRanks: Bool = false
     public var title: String = "All Reels"
-    @AppStorage("ig_digest_grayscale_mode") private var isGrayscale: Bool = false
+    @AppStorage("ig_digest_grayscale_mode") private var isGrayscale: Bool = true
     @Environment(\.dismiss) private var dismiss
 
     private let columns = [
@@ -20,7 +20,7 @@ public struct GridView: View {
         GridItem(.flexible(), spacing: 2)
     ]
     /// Chrono (newest-first by takenAt) or rank order. Rank is the default
-    /// fair-share feed order; chrono is the neutrality-mode override.
+    /// digest (manifest) order; chrono is the neutrality-mode override.
     public var sortOrder: String = "rank"
 
     private var displayReels: [(offset: Int, reel: ReelItem)] {

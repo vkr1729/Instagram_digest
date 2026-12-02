@@ -199,6 +199,14 @@ def write_direct_manifest(
     return output_path
 
 
+def _direct_deploy_floor(payload: Any) -> int:
+    """Pages deploy floor for a direct manifest: 60% of TOP_DIGEST_COUNT for
+    ranked digests, any non-empty digest for all-mode (natural count)."""
+    import math
+    target = config.digest_target(config.digest_mode_of(payload))
+    return 1 if target is None else math.ceil(0.6 * target)
+
+
 def build_site(
     digest_data: dict[str, Any] | None = None,
     r2_uploaded_urls: dict[str, str] | None = None,
@@ -234,6 +242,7 @@ def build_site(
     pristine = [dict(i) for i in digest_data.get("items", [])]
     raw_items = [dict(i) for i in digest_data.get("items", [])]
     week_id = digest_data.get("run_date", datetime.now(timezone.utc).strftime("%Y-%m-%d"))
+    digest_mode = config.digest_mode_of(digest_data)
 
     env = Environment(
         loader=FileSystemLoader(str(config.TEMPLATES_DIR)),
@@ -469,6 +478,7 @@ def build_site(
         pin_hash=pin_hash, pin_salt=pin_salt, pin_iterations=PIN_PBKDF2_ITERATIONS,
         bookmark_api_base=bw,
         r2_public_domain=r2d,
+        digest_mode=digest_mode,
     )
     r2_index_path = config.SITE_DIR / "index.html"
     atomic_io.durable_write_text(r2_index_path, rendered_r2)
@@ -484,6 +494,7 @@ def build_site(
         pin_hash=pin_hash, pin_salt=pin_salt, pin_iterations=PIN_PBKDF2_ITERATIONS,
         bookmark_api_base=bw,
         r2_public_domain="",
+        digest_mode=digest_mode,
     )
     local_index_path = config.SITE_DIR / "local_index.html"
     atomic_io.durable_write_text(local_index_path, rendered_local)
@@ -615,8 +626,10 @@ def build_site(
         logger.warning("size_bytes injection skipped: %s", exc)
     # Write direct manifest (data_direct.json) when in direct stream mode
     if getattr(config, "DIRECT_STREAM_MODE", False):
-        extra = {"budget_capped": True} if digest_data and digest_data.get("budget_capped") else None
-        write_direct_manifest(pristine, week_id=week_id, extra_manifest=extra)
+        extra: dict[str, Any] = {"budget_capped": True} if digest_data and digest_data.get("budget_capped") else {}
+        if digest_mode == "all":
+            extra["mode"] = "all"
+        write_direct_manifest(pristine, week_id=week_id, extra_manifest=extra or None)
 
     # In legacy mode (DIRECT_STREAM_MODE=False), update production data.json
     if not getattr(config, "DIRECT_STREAM_MODE", False):
@@ -799,11 +812,11 @@ def deploy_direct_to_gh_pages(site_dir: Path | None = None, repo_url: str | None
         logger.error("Cannot deploy: %s unreadable: %s", direct_manifest, exc)
         return False
 
-    import math
-    min_deploy_floor = math.ceil(0.6 * config.TOP_DIGEST_COUNT)
+    min_deploy_floor = _direct_deploy_floor(manifest_payload)
     if len(direct_items) < min_deploy_floor:
         logger.error(
-            "Refusing to deploy: data_direct.json has %d items, which is below the minimum floor of %d (60%% of TOP_DIGEST_COUNT=%d).",
+            "Refusing to deploy: data_direct.json has %d items, which is below the minimum floor of %d "
+            "(ranked: 60%% of TOP_DIGEST_COUNT=%d; all mode: non-empty).",
             len(direct_items), min_deploy_floor, config.TOP_DIGEST_COUNT
         )
         return False

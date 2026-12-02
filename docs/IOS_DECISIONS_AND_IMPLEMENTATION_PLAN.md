@@ -1,6 +1,6 @@
 # Instagram Digest iOS — Architectural Decisions & Implementation Plan (Hardened Revision 3)
 
-> **Target Platform:** iOS 17.0+ (iPhone)  
+> **Target Platform:** iOS 27.0+ (iPhone; raised from 17.0 on 2026-12-02)  
 > **Deployment Target:** LiveContainer (Unsigned IPA via SideStore/AltStore)  
 > **CI/CD Build System:** GitHub Actions (macOS runners on `vkreddy1729-ops/Instagram_digest`)  
 > **Reference Pattern:** `/home/kedarnath-reddy-vallaboina/MindSpace` (XcodeGen, zero-leak AVFoundation, local persistence)  
@@ -206,9 +206,9 @@ InstagramDigest/
 
 ## 3. CI/CD & Build Invariants (XcodeGen)
 
-* **Deployment Target:** iOS 17.0.
+* **Deployment Target:** iOS 27.0 (Xcode 27 / iOS 27 SDK).
 * **Swift Strict Concurrency:** `SWIFT_STRICT_CONCURRENCY: complete` (Swift 6 ready).
 * **Target Family:** iPhone only (`TARGETED_DEVICE_FAMILY: "1"`).
 * **Signing:** `CODE_SIGNING_ALLOWED=NO`, `CODE_SIGN_IDENTITY=""`.
-* **CI Runner:** `macos-15` runner with Xcode 16.
+* **CI Runner:** GitHub `xcode-27` runner (arm64, macOS 27) with Xcode 27.
 * **IPA Packaging:** `xcodegen generate` → `xcodebuild -sdk iphoneos` → assemble unsigned IPA via `Payload/` zip for direct LiveContainer import.

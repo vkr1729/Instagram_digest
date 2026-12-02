@@ -29,7 +29,8 @@ def test_pool_has_end_detection_helper():
 def test_pool_restart_helper_seeks_to_zero():
     src = _read(POOL)
     assert "playCurrentSlotRestartingIfNeeded" in src
-    assert "player.seek(to: .zero" in src
+    # Seeks hop to the main actor via seekOnMain (deep review 2026-12-02).
+    assert "player.seek(to: .zero" in src or "seekOnMain(player, to: .zero" in src
 
 
 def test_pool_play_paths_use_restart_helper():

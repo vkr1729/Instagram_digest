@@ -928,7 +928,7 @@ public final class GitHubBookmarkSyncService {
     /// Centralized silent sync with in-flight coalescing
     public func syncIfNeeded(context: ModelContext) async {
         let repo = Self.sanitizeRepo(UserDefaults.standard.string(forKey: "gh_bookmark_repo") ?? "vkreddy1729-ops/ig-bookmarks")
-        let pat = UserDefaults.standard.string(forKey: "gh_bookmark_pat") ?? ""
+        let pat = GitHubCredentialStore.pat()
         guard !repo.isEmpty, !pat.isEmpty else { return }
 
         if isSyncing {

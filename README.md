@@ -74,7 +74,7 @@ Here is how **The Anti-Doomscroll Briefing** directly dismantles every single tr
 ### 2. Anti-Doomscroll Psychology & Active Friction
 * **Auto vs. Manual Advance:** Choose between `Auto` (effortless playback with 0.5s pause) and `Manual` (playback pauses at reel completion until you deliberately swipe).
 * **3-Second Breathing Space:** Optional 3-second countdown toast between reels that breaks unconscious hypnotic trance states.
-* **Hardware-Accelerated Grayscale:** Instantly strips hyper-saturated colors across the entire app with zero performance penalty.
+* **Hardware-Accelerated Grayscale (On by Default):** The whole app starts in monochrome; one toggle in Settings restores colour.
 * **Neutrality Mode:** Hides `#01`, `#02` rank numbers to remove comparative judgment and let you appreciate content for its intrinsic value.
 
 ### 3. Session Time-Boxing & Hard Lockout
@@ -85,7 +85,7 @@ Here is how **The Anti-Doomscroll Briefing** directly dismantles every single tr
 
 ### 4. Channels You Actually Value & Zero-Cookie Import
 * **Additive Creator Onboarding (`--import-following`):** Log in once via an interactive, headed browser window to import creators you follow. Pre-existing channels are safely preserved — no wiped lists, zero stored passwords, zero saved cookies.
-* **Intentional Archetypes:** Categorize creators into `Educational`, `Craft`, `Lifestyle`, and `Vlog`. The fair-share ranking engine ensures no single creator dominates your feed.
+* **All Reels, Your Order (default `DIGEST_MODE=all`):** No ranking and no caps — every reel your followed creators posted this week, one creator after another in your channel-list order, oldest first. Suggested creators follow at the end the same way. The legacy fair-share Top-N stays available with `--mode ranked`.
 * **High-Density 3-Column Explore Grid:** Tap `⊞` (or press `V` on desktop) to browse all curated reels at once with instant search by creator handle or caption keywords.
 
 ### 5. Private GitHub Bookmark Vault
@@ -105,10 +105,10 @@ Here is how **The Anti-Doomscroll Briefing** directly dismantles every single tr
 
 ```mermaid
 flowchart TD
-    subgraph Ingestion ["1. Scheduled Ingestion & Fair-Share Ranking"]
+    subgraph Ingestion ["1. Scheduled Ingestion & All-Reels Ordering"]
         A[Cookie-Free Public Ingestion] -->|Extract Top Reels| B[extractor.py]
         A2[Headed Following Importer] -->|Audit & Add Creators| B
-        B -->|Archetype Tagging & Fair-Share Quota| C[ranker.py]
+        B -->|Creator-Grouped Oldest-First Order| C[ranker.py]
         C -->|Format Direct Manifest| D[site_builder.py]
     end
 
@@ -209,6 +209,9 @@ VIEWING_PIN=1234
 
 # Enable Direct Stream Mode (Default: true)
 DIRECT_STREAM_MODE=true
+
+# Digest mode (Default: all = every reel of the week, grouped by creator, no cap)
+DIGEST_MODE=all
 ```
 
 ---
@@ -272,6 +275,7 @@ Every infrastructure component was selected to fit entirely within permanently f
 * **Local Offline Server (Port 8080):** `python main.py --serve --port 8080`
 * **Rebuild Static Site (Zero network calls):** `python main.py --build-only`
 * **Dry Run (Simulation):** `python main.py --dry-run`
+* **Digest Mode Override:** `python main.py --sync --mode ranked` (legacy Top-N) or `--mode all` (default)
 * **Run Test Suite:** `.venv/bin/pytest tests/ -q`
 
 ---

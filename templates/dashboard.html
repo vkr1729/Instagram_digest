@@ -728,8 +728,15 @@
     const meta = $("shortfallMeta");
     try {
       const data = await getJSONsoft("/api/digest-status");
-      if (!data || !data.success || !data.target) throw new Error("no data");
+      if (!data || !data.success) throw new Error("no data");
       const tops = (data.top_channels || []).slice(0, 8).map((t) => "@" + t.handle + " (" + t.count + ")").join(", ");
+      if (data.mode === "all") {
+        if (!(data.count > 0)) throw new Error("no digest");
+        meta.textContent = "Digest: " + data.count + " reels (all reels mode)." +
+          (tops ? " Top: " + tops + "." : "");
+        return;
+      }
+      if (!data.target) throw new Error("no data");
       if (data.shortfall > 0) {
         meta.innerHTML = "Digest " + esc(String(data.count)) + "/" + esc(String(data.target)) +
           " — shortfall " + esc(String(data.shortfall)) + ". " +

@@ -116,7 +116,7 @@ public struct DownloadAllSheet: View {
                                         .foregroundColor(.white.opacity(0.85))
                                 }
                             } else {
-                                Text("\(pendingReels.count) reels ready to download (\(census?.cached ?? (reels.count - pendingReels.count)) already cached)")
+                                Text(readySummary)
                                     .font(.system(size: 15, weight: .medium))
                                     .foregroundColor(.white.opacity(0.8))
                             }
@@ -471,6 +471,14 @@ public struct DownloadAllSheet: View {
 
     private var effectiveReels: [ReelItem] {
         unwatchedOnly ? WatchedRules.unwatchedItems(items: reels, alreadyWatched: watchedIDs) : reels
+    }
+
+    /// Split out of the view builder: the inline interpolation timed out the
+    /// Xcode 27 type checker.
+    private var readySummary: String {
+        let pending: Int = pendingReels.count
+        let cached: Int = census?.cached ?? (reels.count - pending)
+        return "\(pending) reels ready to download (\(cached) already cached)"
     }
 
     private var pendingReels: [ReelItem] {
