@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftData
 
 /// Settings sheet for configuring anti-doomscroll controls and mind guardrails.
 public struct SettingsSheetView: View {
@@ -13,7 +14,6 @@ public struct SettingsSheetView: View {
     @Binding public var hideRanks: Bool
     @Binding public var feedSortOrder: String
     @AppStorage("gh_bookmark_repo") private var storedGhRepo: String = "vkreddy1729-ops/ig-bookmarks"
-    @AppStorage("gh_bookmark_pat") private var storedGhPAT: String = ""
     @AppStorage("max_cached_bookmark_videos") private var storedMaxCachedVideos: Int = 50
 
     @State private var localGhRepo: String = ""
@@ -95,7 +95,7 @@ public struct SettingsSheetView: View {
 
                 Section(header: Text("Feed Sorting").foregroundColor(.white.opacity(0.6))) {
                     Picker("Sort Order", selection: $feedSortOrder) {
-                        Text("Fair-Share Viral").tag("rank")
+                        Text("Digest Order").tag("rank")
                         Text("Chronological (Newest)").tag("chrono")
                     }
                     .pickerStyle(.segmented)
@@ -105,12 +105,12 @@ public struct SettingsSheetView: View {
                 Section(header: Text("GitHub Bookmark Backup").foregroundColor(.white.opacity(0.6)),
                         footer: Text("Syncs bookmarks to bookmarks.json in your GitHub repository.").foregroundColor(.white.opacity(0.4))) {
                     TextField("Repository (e.g. owner/repo)", text: $localGhRepo)
-                        .autocapitalization(.none)
-                        .disableAutocorrection(true)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled(true)
 
                     SecureField("Personal Access Token (PAT)", text: $localGhPAT)
-                        .autocapitalization(.none)
-                        .disableAutocorrection(true)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled(true)
                 }
                 .listRowBackground(Color.white.opacity(0.08))
 
@@ -183,7 +183,7 @@ public struct SettingsSheetView: View {
             }
             .onAppear {
                 localGhRepo = storedGhRepo
-                localGhPAT = storedGhPAT
+                localGhPAT = GitHubCredentialStore.pat()
                 localMaxCachedVideos = storedMaxCachedVideos
             }
             .task {
@@ -208,7 +208,7 @@ public struct SettingsSheetView: View {
 
     private func saveSettings() {
         storedGhRepo = GitHubBookmarkSyncService.sanitizeRepo(localGhRepo)
-        storedGhPAT = localGhPAT.trimmingCharacters(in: .whitespacesAndNewlines)
+        GitHubCredentialStore.setPAT(localGhPAT)
         storedMaxCachedVideos = localMaxCachedVideos
         UserDefaults.standard.set(timeQuotaMinutes, forKey: "ig_digest_quota_minutes")
         UserDefaults.standard.set(enforcementMode, forKey: "ig_digest_enforcement_mode")

@@ -11,7 +11,7 @@ This document provides complete, step-by-step instructions for signing and insta
 ## 1. Overview & Context
 
 - **Artifact Source:** GitHub Actions workflow `Build InstagramDigest iOS App` -> artifact `InstagramDigestDirect-Unsigned-IPA`.
-- **Target OS:** iOS 17.0+ (iPhone).
+- **Target OS:** iOS 27.0+ (iPhone). Built with Xcode 27 (iOS 27 SDK).
 - **Bundle ID:** `com.instagramdigest.direct`.
 - **App Display Name:** `IG Direct` (distinct from `Instagram Digest`).
 - **Signing State:** The IPA produced by CI is strictly **unsigned** (`CODE_SIGNING_ALLOWED=NO`). Because this is a single-user self-hosted system without an Apple Developer Enterprise account ($299/yr), the unsigned IPA must be re-signed locally with a personal Apple ID (free or paid) or installed using TrollStore/LiveContainer.

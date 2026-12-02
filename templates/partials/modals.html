@@ -139,7 +139,7 @@
               <div class="settings-label">Grayscale Mode (Dopamine Detox)</div>
               <div class="settings-sub">Desaturate video to tame visual stimulation</div>
             </div>
-            <div id="settingGrayscaleToggle" class="settings-toggle" onclick="toggleGrayscaleSetting()">
+            <div id="settingGrayscaleToggle" class="settings-toggle active" onclick="toggleGrayscaleSetting()">
               <div class="settings-toggle-knob"></div>
             </div>
           </div>
@@ -159,10 +159,10 @@
           <div class="settings-row">
             <div>
               <div class="settings-label">Feed Sort Order</div>
-              <div class="settings-sub">Fair-share viral vs chronological post date</div>
+              <div class="settings-sub">Digest order (creator by creator) vs chronological post date</div>
             </div>
             <select id="settingSortOrderSelect" class="settings-select" onchange="updateSortOrderSetting(this.value)">
-              <option value="rank">Fair-Share Viral</option>
+              <option value="rank">Digest Order</option>
               <option value="chrono">Chronological (Newest)</option>
             </select>
           </div>
@@ -190,7 +190,7 @@
           <p><span class="manifesto-tag">Solved</span> Replaced with a finite weekly batch and an explicit <em>"You're All Caught Up! 🎉"</em> milestone screen.</p>
 
           <h4>2. The Red Colour Trap</h4>
-          <p><span class="manifesto-tag">Solved</span> Zero red badge counts or alarm dots. Replaced with quiet-luxury OLED slate tones and an optional 1-tap Grayscale Detox mode.</p>
+          <p><span class="manifesto-tag">Solved</span> Zero red badge counts or alarm dots. Replaced with quiet-luxury OLED slate tones and a Grayscale Detox mode that is on by default (1-tap to turn off).</p>
 
           <h4>3. Gamified Friendship</h4>
           <p><span class="manifesto-tag">Solved</span> Completely severed social graph. Zero streaks, zero interaction scores, zero social obligation loops.</p>
@@ -202,7 +202,7 @@
           <p><span class="manifesto-tag">Solved</span> Whitelist ingestion targeting high-signal creators in science, tech, crafts, and finance, with lifestyle filters.</p>
 
           <h4>6. Customised Feed</h4>
-          <p><span class="manifesto-tag">Solved</span> Replaces black-box recommendation neural nets with an open, fair-share algorithm capping creators at 4 reels.</p>
+          <p><span class="manifesto-tag">Solved</span> Replaces black-box recommendation neural nets with your own channel list: every reel from the creators you chose, creator by creator, oldest first.</p>
 
           <h4>7. Artificial Urgency</h4>
           <p><span class="manifesto-tag">Solved</span> Completely ignores 24h disappearing stories and live broadcasts. Asynchronous weekly briefing on your schedule.</p>

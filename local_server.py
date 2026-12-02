@@ -1577,6 +1577,7 @@ class LocalDigestHandler(SimpleHTTPRequestHandler):
             except (TypeError, ValueError):
                 target = 250
             week_id, count = "", 0
+            digest_mode = config.normalize_digest_mode(getattr(config, "DIGEST_MODE", "all"), "all")
             top_channels: list[dict[str, Any]] = []
             try:
                 cands = sorted(config.DIGESTS_DIR.glob("*.json"),
@@ -1584,6 +1585,7 @@ class LocalDigestHandler(SimpleHTTPRequestHandler):
                 if cands:
                     week_id = cands[0].stem
                     items = _load_json_tolerant(cands[0], {})
+                    digest_mode = config.digest_mode_of(items)
                     items = items.get("items", []) if isinstance(items, dict) else []
                     if not isinstance(items, list):
                         items = []
@@ -1597,9 +1599,13 @@ class LocalDigestHandler(SimpleHTTPRequestHandler):
                         per_creator.items(), key=lambda kv: (-kv[1], kv[0]))[:8]]
             except Exception as exc:
                 logger.debug("Digest status probe failed: %s", exc)
-            shortfall = max(0, target - count)
+            # All-mode digests have a natural count: no target, no shortfall.
+            if digest_mode == "all":
+                target, shortfall = None, 0
+            else:
+                shortfall = max(0, target - count)
             resp = {"success": True, "week_id": week_id, "count": count,
-                    "target": target, "shortfall": shortfall,
+                    "mode": digest_mode, "target": target, "shortfall": shortfall,
                     "top_channels": top_channels}
             body = json.dumps(resp).encode("utf-8")
             self.send_response(HTTPStatus.OK)

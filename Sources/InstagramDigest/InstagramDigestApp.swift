@@ -2,12 +2,15 @@ import SwiftUI
 import SwiftData
 import AVFoundation
 import Network
+import Combine
 
 @main
 struct InstagramDigestApp: App {
     let modelContainer: ModelContainer
 
     init() {
+        // Grayscale is the default experience; an explicitly stored choice still wins.
+        UserDefaults.standard.register(defaults: ["ig_digest_grayscale_mode": true])
         LibraryPathResolver.shared.ensureApplicationSupportExists()
 
         let isUITesting = ProcessInfo.processInfo.arguments.contains("-ui-testing")
@@ -135,7 +138,7 @@ struct FeedMainView: View {
     @State private var showSettingsSheet: Bool = false
     @State private var showMindfulModal: Bool = ProcessInfo.processInfo.arguments.contains("-ui-testing-seed-mindful")
     @State private var showNewWeekPrompt: Bool = false
-    @AppStorage("ig_digest_grayscale_mode") private var isGrayscale: Bool = false
+    @AppStorage("ig_digest_grayscale_mode") private var isGrayscale: Bool = true
     @State private var hideRanks: Bool = UserDefaults.standard.bool(forKey: "ig_digest_hide_ranks_mode")
     @State private var timeQuotaMinutes: Int = UserDefaults.standard.integer(forKey: "ig_digest_quota_minutes") == 0 ? 20 : UserDefaults.standard.integer(forKey: "ig_digest_quota_minutes")
     @State private var enforcementMode: String = UserDefaults.standard.string(forKey: "ig_digest_enforcement_mode") ?? "gentle"
@@ -514,7 +517,6 @@ struct FeedMainView: View {
             }
             pool.advanceMode = (advanceMode == "manual") ? .manual : .auto
             pool.breatherEnabled = breatherEnabled
-            pool.isGrayscale = isGrayscale
             pool.hideRanks = hideRanks
         }
         .onChange(of: feedSortOrder) { _, newOrder in
@@ -1227,13 +1229,9 @@ public enum ShareSheetPresenter {
 }
 
 extension View {
-    @ViewBuilder
+    /// Keeps a stable view identity across toggles (no subtree/pager rebuild).
     func grayscaleIf(_ active: Bool) -> some View {
-        if active {
-            self.grayscale(1.0)
-        } else {
-            self
-        }
+        grayscale(active ? 1.0 : 0.0)
     }
 }
 

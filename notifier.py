@@ -464,8 +464,10 @@ def build_health_report_message(report: dict[str, Any]) -> MIMEMultipart:
     noticed without opening dashboards."""
     week = str(report.get("week_id") or "unknown").replace("\r", " ").replace("\n", " ").strip()
     ok = bool(report.get("healthy", False))
-    subject = f"{'✅' if ok else '⚠️'} Instagram Digest Health — {week} " \
-              f"({report.get('digest_count', '?')}/{report.get('digest_target', '?')} reels)"
+    _tgt = report.get("digest_target", "?")
+    _count_txt = (f"{report.get('digest_count', '?')}" if _tgt is None
+                  else f"{report.get('digest_count', '?')}/{_tgt}")
+    subject = f"{'✅' if ok else '⚠️'} Instagram Digest Health — {week} ({_count_txt} reels)"
     msg = MIMEMultipart("alternative")
     msg["Subject"] = subject
     msg["From"] = f"Instagram Digest <{config.SMTP_USER}>"
@@ -479,7 +481,7 @@ def build_health_report_message(report: dict[str, Any]) -> MIMEMultipart:
                 f'margin-right:8px;"></span>{html.escape(value)}</td></tr>')
 
     rows = "".join([
-        _row("Digest reels", f"{report.get('digest_count', '?')} / {report.get('digest_target', '?')}",
+        _row("Digest reels", _count_txt.replace("/", " / "),
              bool(report.get("digest_ok", False))),
         _row("R2 usage", f"{report.get('r2_gb', '?')} / {report.get('quota_gb', '?')} GB",
              bool(report.get("r2_ok", False))),
@@ -537,10 +539,16 @@ def collect_health_report(week_id: str = "", exit_code: int = 0,
         items = digest.get("items", [])
         report["week_id"] = week_id or digest.get("run_date", "")
         report["digest_count"] = len(items)
-        report["digest_ok"] = len(items) >= int(target * 0.6)
-        report["digest_status"] = f"{len(items)}/{target}"
-        if len(items) < target:
-            report["notes"].append(f"Digest holds {len(items)} reels vs {target} target.")
+        if _cfg2.digest_mode_of(digest) == "all":
+            # All-reels digest: natural count, no target to fall short of.
+            report["digest_target"] = None
+            report["digest_ok"] = len(items) >= 1
+            report["digest_status"] = f"{len(items)} reels"
+        else:
+            report["digest_ok"] = len(items) >= int(target * 0.6)
+            report["digest_status"] = f"{len(items)}/{target}"
+            if len(items) < target:
+                report["notes"].append(f"Digest holds {len(items)} reels vs {target} target.")
     except Exception as exc:
         report["week_id"] = week_id
         report["digest_count"] = "?"

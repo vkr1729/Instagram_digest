@@ -64,6 +64,9 @@ def _topup_digest(watched_count: int = 136, new_week_id: str = "2026-09-14", dep
         main._quarantine_corrupt(config.DIGEST_BATCH_FILE, exc)
         logger.error("Active digest %s is corrupt; quarantined, refusing to continue.", config.DIGEST_BATCH_FILE)
         return 1
+    if config.DIGEST_MODE == "all" or config.digest_mode_of(digest_data) == "all":
+        logger.error("Top-up refused: all-reels mode has no TOP_DIGEST_COUNT target to fill.")
+        return 2
     existing_items: list[dict[str, Any]] = digest_data.get("items", [])
     if len(existing_items) < watched_count:
         logger.error("Active digest has %d items, fewer than watched_count %d.", len(existing_items), watched_count)
