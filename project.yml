@@ -27,6 +27,7 @@ settings:
       ARCHS: arm64
       ONLY_ACTIVE_ARCH: NO
       DEPLOYMENT_POSTPROCESSING: YES
+      CLANG_ENABLE_CODE_COVERAGE: NO
       DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
 
 targets:
