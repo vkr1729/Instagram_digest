@@ -32,11 +32,11 @@ public struct ManifestoSheetView: View {
                     // The 10 Traps
                     Group {
                         trapRow(number: 1, title: "Infinite Scrolling", status: "Solved", desc: "Replaced with a finite weekly batch and an explicit 'You're All Caught Up! 🎉' milestone screen.")
-                        trapRow(number: 2, title: "The Red Colour Trap", status: "Solved", desc: "Zero red badge counts or alarm dots. Replaced with quiet-luxury OLED slate tones and an optional 1-tap Grayscale Detox mode.")
+                        trapRow(number: 2, title: "The Red Colour Trap", status: "Solved", desc: "Zero red badge counts or alarm dots. Replaced with quiet-luxury OLED slate tones and a Grayscale Detox mode that is on by default (1-tap to turn off).")
                         trapRow(number: 3, title: "Gamified Friendship", status: "Solved", desc: "Completely severed social graph. Zero streaks, zero interaction scores, zero social obligation loops.")
                         trapRow(number: 4, title: "The Anticipation Trap", status: "Solved", desc: "Deterministic static compilation. Zero slot-machine pull-to-refresh roulette or delayed typing indicators.")
                         trapRow(number: 5, title: "Filtered Reality", status: "Solved", desc: "Whitelist ingestion targeting high-signal creators in science, tech, crafts, and finance, with lifestyle filters.")
-                        trapRow(number: 6, title: "Customised Feed", status: "Solved", desc: "Replaces black-box recommendation neural nets with an open, fair-share algorithm capping creators at 4 reels.")
+                        trapRow(number: 6, title: "Customised Feed", status: "Solved", desc: "Replaces black-box recommendation neural nets with your own channel list: every reel from the creators you chose, creator by creator, oldest first.")
                         trapRow(number: 7, title: "Artificial Urgency", status: "Solved", desc: "Completely ignores 24h disappearing stories and live broadcasts. Asynchronous weekly briefing on your schedule.")
                         trapRow(number: 8, title: "Likes and Followers Count", status: "Solved", desc: "Completely strips like counts, view tallies, follower numbers, and public comment threads from the screen.")
                         trapRow(number: 9, title: "Simplicity (Hypnotic Trance)", status: "Solved", desc: "Introduces active decision friction: manual-advance option, 3-second breathers, and active session time-boxing.")

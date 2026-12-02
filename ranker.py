@@ -1,5 +1,6 @@
 """
-ranker.py — Fair-share viral multiplier ranking algorithm for Top 100 Instagram reels.
+ranker.py — Digest selection: fair-share viral ranking (ranked mode) and the
+no-ranking creator-grouped order (all mode).
 """
 
 from __future__ import annotations
@@ -320,6 +321,96 @@ def rank_top_reels(
     logger.info("Fair-share ranking complete: selected %d reels across %d creators.",
                 len(selected), len([c for c, count in creator_counts.items() if count > 0]))
 
+    return selected
+
+
+def _norm_handle(h: Any) -> str:
+    return str(h or "").strip().lower().replace("@", "")
+
+
+def order_all_reels(
+    candidates: list[dict[str, Any]],
+    sources: list[dict[str, Any]],
+    recommended_sources: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """All-reels digest order (DIGEST_MODE=all): no scoring, no caps.
+
+    Followed creators first, one block per creator in ``sources`` list order
+    (enabled, not blacklisted); then suggested creators in
+    ``recommended_sources`` order (minus followed/blacklisted). Inside a block
+    reels run oldest → newest (unknown timestamps last, discovery order as the
+    tie-break). Reels whose creator is in neither list are dropped. Items are
+    annotated like ``rank_top_reels`` and ranked #01..#N in feed order.
+    """
+    blacklist = get_blacklisted_creators()
+    favorites = get_favorite_handles(sources)
+
+    def _ordered(srcs: list[dict[str, Any]] | None, exclude: set[str]) -> list[tuple[str, dict[str, Any]]]:
+        out: list[tuple[str, dict[str, Any]]] = []
+        seen: set[str] = set(exclude)
+        for s in srcs or []:
+            if not isinstance(s, dict) or s.get("enabled") is False:
+                continue
+            h = _norm_handle(s.get("handle"))
+            if not h or h in seen or h in blacklist:
+                continue
+            seen.add(h)
+            out.append((h, s))
+        return out
+
+    followed = _ordered(sources, set())
+    followed_handles = {h for h, _ in followed}
+    suggested = _ordered(recommended_sources, followed_handles)
+    suggested_handles = {h for h, _ in suggested}
+
+    by_creator: dict[str, list[tuple[int, dict[str, Any]]]] = {}
+    for idx, r in enumerate(candidates or []):
+        if not isinstance(r, dict) or not r.get("id"):
+            continue
+        h = _norm_handle(r.get("source_handle") or r.get("creator_handle"))
+        if h in followed_handles or h in suggested_handles:
+            by_creator.setdefault(h, []).append((idx, r))
+
+    selected: list[dict[str, Any]] = []
+    used_ids: set[str] = set()
+    for handle, src in followed + suggested:
+        reels = by_creator.get(handle)
+        if not reels:
+            continue
+        raw_category = src.get("category") or "entertainment"
+        category = CATEGORY_ALIASES.get(raw_category, raw_category)
+
+        def _key(pair: tuple[int, dict[str, Any]]) -> tuple[bool, float, int]:
+            ts = _coerce_timestamp(pair[1].get("timestamp"))
+            return (ts <= 0, ts, pair[0])
+
+        for _, reel in sorted(reels, key=_key):
+            if reel["id"] in used_ids:
+                continue
+            used_ids.add(reel["id"])
+            item = dict(reel)
+            item.pop("source_handle", None)
+            item.pop("grid_index", None)
+            item["creator_name"] = src.get("name") or handle
+            item["category"] = category
+            item["archetype"] = src.get("archetype") or ("lifestyle" if category == "entertainment" else "educational")
+            item["timestamp"] = _coerce_timestamp(reel.get("timestamp"))
+            if isinstance(reel.get("taken_at"), (int, float)) and reel.get("taken_at"):
+                item["taken_at"] = _coerce_timestamp(reel.get("taken_at"))
+            item["is_favorite"] = handle in favorites
+            item["is_recommended"] = handle in suggested_handles
+            selected.append(item)
+
+    for idx, item in enumerate(selected, 1):
+        item["rank"] = idx
+        item["rank_display"] = f"#{idx:02d}"
+
+    logger.info(
+        "All-reels order: %d reels from %d followed + %d suggested creators (no ranking, no caps).",
+        len(selected),
+        len({_norm_handle(i.get("creator_handle")) for i in selected if not i["is_recommended"]}),
+        len({_norm_handle(i.get("creator_handle")) for i in selected if i["is_recommended"]}),
+    )
     return selected
 
 

@@ -104,7 +104,6 @@ public final class AVPlayerPool: ObservableObject {
     }
     @Published public var advanceMode: AdvanceMode = .auto
     @Published public var breatherEnabled: Bool = false
-    @Published public var isGrayscale: Bool = false
     @Published public var hideRanks: Bool = false
 
     /// Watchdog and strike tracking
@@ -203,7 +202,7 @@ public final class AVPlayerPool: ObservableObject {
                 self.currentTime = 0.0
                 self.isPlaying = true
                 AudioSessionCoordinator.shared.activateSession()
-                player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak slot, weak item] _ in
+                Self.seekOnMain(player, to: .zero, before: .zero, after: .zero) { [weak self, weak slot, weak item] _ in
                     guard let self = self, let s = slot, let expected = item else { return }
                     guard self.slotCurrent === s, s.player.currentItem === expected else { return }
                     if self.isPlaying {
@@ -606,7 +605,7 @@ public final class AVPlayerPool: ObservableObject {
         // clip boundary). Loop in place under -ui-testing; production keeps
         // auto-advance.
         if ProcessInfo.processInfo.arguments.contains("-ui-testing") {
-            slot.player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak slot] _ in
+            Self.seekOnMain(slot.player, to: .zero, before: .zero, after: .zero) { [weak self, weak slot] _ in
                 guard let self = self, let s = slot, self.slotCurrent === s else { return }
                 if self.wantsPlayback {
                     s.player.rate = self.effectiveRate
@@ -634,7 +633,7 @@ public final class AVPlayerPool: ObservableObject {
             } else {
                 // Last item: replay only after the seek completes, otherwise play()
                 // can resume at the end position and re-fire DidPlayToEnd in a tight loop.
-                slot.player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak slot] _ in
+                Self.seekOnMain(slot.player, to: .zero, before: .zero, after: .zero) { [weak self, weak slot] _ in
                     guard let self = self, let s = slot, self.slotCurrent === s else { return }
                     // B2: replaying the last item is playback — honor intent.
                     if self.wantsPlayback {
@@ -664,21 +663,25 @@ public final class AVPlayerPool: ObservableObject {
             }
 
         slot.failedObserverToken = NotificationCenter.default.addObserver(
-            forName: .AVPlayerItemFailedToPlayToEndTime,
+            forName: AVPlayerItem.failedToPlayToEndTimeNotification,
             object: playerItem,
             queue: .main
         ) { [weak self, weak slot, weak playerItem] _ in
-            guard let self = self, let s = slot, s.currentItem === playerItem else { return }
-            self.handlePlaybackError(for: reel, isLocal: isLocal)
+            MainActor.assumeIsolated {
+                guard let self = self, let s = slot, s.currentItem === playerItem else { return }
+                self.handlePlaybackError(for: reel, isLocal: isLocal)
+            }
         }
 
         slot.didPlayToEndObserverToken = NotificationCenter.default.addObserver(
-            forName: .AVPlayerItemDidPlayToEndTime,
+            forName: AVPlayerItem.didPlayToEndTimeNotification,
             object: playerItem,
             queue: .main
         ) { [weak self, weak slot, weak playerItem] _ in
-            guard let self = self, let s = slot, s.currentItem === playerItem else { return }
-            self.handlePlaybackEnded(for: reel, slot: s)
+            MainActor.assumeIsolated {
+                guard let self = self, let s = slot, s.currentItem === playerItem else { return }
+                self.handlePlaybackEnded(for: reel, slot: s)
+            }
         }
     }
 
@@ -692,30 +695,32 @@ public final class AVPlayerPool: ObservableObject {
         // Throttled 0.5s time observer ticks per contract
         let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
         slot.timeObserverToken = slot.player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self, weak slot] time in
-            guard let self = self, let s = slot, self.slotCurrent === s else { return }
-            // Always publish the clock so the hairline progress never looks
-            // frozen while duration metadata is still resolving.
-            let cur = time.seconds
-            if cur.isFinite {
-                self.currentTime = cur
-                if cur > 0.1 {
-                    self.consecutiveStreamFailures = 0
+            MainActor.assumeIsolated {
+                guard let self = self, let s = slot, self.slotCurrent === s else { return }
+                // Always publish the clock so the hairline progress never looks
+                // frozen while duration metadata is still resolving.
+                let cur = time.seconds
+                if cur.isFinite {
+                    self.currentTime = cur
+                    if cur > 0.1 {
+                        self.consecutiveStreamFailures = 0
+                    }
                 }
-            }
-            guard let duration = s.player.currentItem?.duration.seconds, duration.isFinite, duration > 0 else { return }
+                guard let duration = s.player.currentItem?.duration.seconds, duration.isFinite, duration > 0 else { return }
 
-            self.currentDuration = duration
-            // NaN guard: a non-finite clock would publish NaN progress and
-            // collapse the hairline bar layout (width NaN).
-            let progress = cur.isFinite ? max(0.0, min(1.0, cur / duration)) : 0.0
-            self.currentProgress = progress
+                self.currentDuration = duration
+                // NaN guard: a non-finite clock would publish NaN progress and
+                // collapse the hairline bar layout (width NaN).
+                let progress = cur.isFinite ? max(0.0, min(1.0, cur / duration)) : 0.0
+                self.currentProgress = progress
 
-            self.onPlaybackTick?(0.5)
+                self.onPlaybackTick?(0.5)
 
-            // 80% progress milestone trigger with once-per-reel latch
-            if progress >= 0.80 && !self.watchedLatchedReelIDs.contains(reel.id) {
-                self.watchedLatchedReelIDs.insert(reel.id)
-                self.onWatchedMilestone?(reel)
+                // 80% progress milestone trigger with once-per-reel latch
+                if progress >= 0.80 && !self.watchedLatchedReelIDs.contains(reel.id) {
+                    self.watchedLatchedReelIDs.insert(reel.id)
+                    self.onWatchedMilestone?(reel)
+                }
             }
         }
     }
@@ -757,7 +762,7 @@ public final class AVPlayerPool: ObservableObject {
         let expectedReelID = slotCurrent.slotItem?.reel.id
         let gen = self.poolGeneration
 
-        slotCurrent.player.seek(to: targetTime, toleranceBefore: tolerance, toleranceAfter: tolerance) { [weak self, weak targetSlot] finished in
+        Self.seekOnMain(slotCurrent.player, to: targetTime, before: tolerance, after: tolerance) { [weak self, weak targetSlot] finished in
             guard let self = self, let slot = targetSlot, finished else { return }
             guard self.poolGeneration == gen, self.slotCurrent === slot, slot.slotItem?.reel.id == expectedReelID else { return }
             if self.isPlaying {
@@ -869,6 +874,17 @@ public final class AVPlayerPool: ObservableObject {
         configureCurrentSlot(with: item, generation: gen, restoringTo: position)
     }
 
+    /// AVPlayer seek completions are `@Sendable` and run on an unspecified
+    /// queue; every caller touches main-actor pool state, so hop first.
+    private static func seekOnMain(
+        _ player: AVPlayer, to time: CMTime, before: CMTime, after: CMTime,
+        _ completion: @escaping @MainActor @Sendable (Bool) -> Void
+    ) {
+        player.seek(to: time, toleranceBefore: before, toleranceAfter: after) { finished in
+            Task { @MainActor in completion(finished) }
+        }
+    }
+
     // MARK: - Lifecycle & Memory Pressure
 
     private var wasPlayingBeforeBackground: Bool = false
@@ -879,7 +895,7 @@ public final class AVPlayerPool: ObservableObject {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            self?.collapsePoolToCurrentSlotOnly()
+            MainActor.assumeIsolated { self?.collapsePoolToCurrentSlotOnly() }
         }
 
         backgroundObserver = NotificationCenter.default.addObserver(
@@ -887,7 +903,7 @@ public final class AVPlayerPool: ObservableObject {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            self?.handleDidEnterBackground()
+            MainActor.assumeIsolated { self?.handleDidEnterBackground() }
         }
 
         foregroundObserver = NotificationCenter.default.addObserver(
@@ -895,7 +911,7 @@ public final class AVPlayerPool: ObservableObject {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            self?.handleWillEnterForeground()
+            MainActor.assumeIsolated { self?.handleWillEnterForeground() }
         }
 
         thermalObserver = NotificationCenter.default.addObserver(
@@ -905,7 +921,7 @@ public final class AVPlayerPool: ObservableObject {
         ) { [weak self] _ in
             let state = ProcessInfo.processInfo.thermalState
             if state == .serious || state == .critical {
-                self?.collapsePoolToCurrentSlotOnly()
+                MainActor.assumeIsolated { self?.collapsePoolToCurrentSlotOnly() }
             }
         }
     }

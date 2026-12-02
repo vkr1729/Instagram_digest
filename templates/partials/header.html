@@ -37,7 +37,7 @@
       <nav class="story-bar" id="storyBar">
         <div class="story-bubble active" data-category="all" onclick="filterCategory('all')">
           <div class="story-ring"><div class="story-avatar">🔥</div></div>
-          <span class="story-title">Top {{ items|length if items else 250 }}</span>
+          <span class="story-title">{% if digest_mode == 'all' %}All {{ items|length }}{% else %}Top {{ items|length if items else 250 }}{% endif %}</span>
           <div class="active-dot"></div>
         </div>
         <div class="story-bubble" data-category="entertainment" onclick="filterCategory('entertainment')">

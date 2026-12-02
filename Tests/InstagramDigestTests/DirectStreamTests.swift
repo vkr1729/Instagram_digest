@@ -56,6 +56,7 @@ final class DirectStreamTests: XCTestCase {
         UserDefaults.standard.removeObject(forKey: "max_cached_bookmark_videos")
         UserDefaults.standard.removeObject(forKey: "gh_bookmark_repo")
         UserDefaults.standard.removeObject(forKey: "gh_bookmark_pat")
+        GitHubCredentialStore.setPAT("")
         Reachability.shared.isExpensiveOverride = nil
         GitHubBookmarkSyncService.shared.session = .shared
         GitHubBookmarkSyncService.additionalProtocolClasses = []
@@ -71,6 +72,7 @@ final class DirectStreamTests: XCTestCase {
         UserDefaults.standard.removeObject(forKey: "max_cached_bookmark_videos")
         UserDefaults.standard.removeObject(forKey: "gh_bookmark_repo")
         UserDefaults.standard.removeObject(forKey: "gh_bookmark_pat")
+        GitHubCredentialStore.setPAT("")
         Reachability.shared.isExpensiveOverride = nil
         GitHubBookmarkSyncService.shared.session = .shared
         GitHubBookmarkSyncService.additionalProtocolClasses = []
@@ -1858,5 +1860,35 @@ final class DirectStreamTests: XCTestCase {
             let thumbPath = resolver.bookmarkThumbnailFileURL(for: id).path
             XCTAssertTrue(fm.fileExists(atPath: thumbPath), "Thumbnail for \(id) must be preserved on disk during video eviction")
         }
+    }
+}
+
+// MARK: - GitHub PAT storage (deep review 2026-12-02)
+
+final class GitHubCredentialStoreTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        GitHubCredentialStore.setPAT("")
+    }
+
+    override func tearDown() {
+        GitHubCredentialStore.setPAT("")
+        super.tearDown()
+    }
+
+    func testLegacyDefaultsValueIsReadAndRoundTrips() {
+        UserDefaults.standard.set("ghp_legacy", forKey: GitHubCredentialStore.legacyDefaultsKey)
+        XCTAssertEqual(GitHubCredentialStore.pat(), "ghp_legacy")
+        // Second read still yields the token whether it migrated to the
+        // Keychain (signed builds) or stayed in UserDefaults (no Keychain).
+        XCTAssertEqual(GitHubCredentialStore.pat(), "ghp_legacy")
+    }
+
+    func testSetTrimsAndClearRemovesEverywhere() {
+        GitHubCredentialStore.setPAT("  ghp_new \n")
+        XCTAssertEqual(GitHubCredentialStore.pat(), "ghp_new")
+        GitHubCredentialStore.setPAT("")
+        XCTAssertEqual(GitHubCredentialStore.pat(), "")
+        XCTAssertNil(UserDefaults.standard.string(forKey: GitHubCredentialStore.legacyDefaultsKey))
     }
 }

@@ -5,6 +5,7 @@ config.py — Central configuration and paths for Instagram Digest v5.0.0.
 from __future__ import annotations
 
 import os
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -124,8 +125,53 @@ def _env_bool(name: str, default: bool = False) -> bool:
     return default
 
 
+def _env_choice(name: str, choices: tuple[str, ...], default: str) -> str:
+    """Parse an enumerated env var: unset/blank → default; case-insensitive
+    match; anything else warns and falls back to default."""
+    raw = (os.getenv(name) or "").strip().lower()
+    if not raw:
+        return default
+    if raw in choices:
+        return raw
+    warnings.warn(
+        f"{name}={raw!r} is not one of {choices}; using {default!r}",
+        RuntimeWarning,
+        stacklevel=2,
+    )
+    return default
+
+
 COOKIE_FREE_MODE = _env_bool("COOKIE_FREE_MODE", True)
 DIRECT_STREAM_MODE = _env_bool("DIRECT_STREAM_MODE", True)
+
+# Digest selection mode.
+#   all    (default) — no ranking/caps: every reel posted in the run window by
+#          followed creators, one creator block after another in sources.json
+#          order (oldest reel first), then suggested creators the same way.
+#   ranked (legacy)  — fair-share viral ranking capped at TOP_DIGEST_COUNT.
+DIGEST_MODES = ("all", "ranked")
+DIGEST_MODE = _env_choice("DIGEST_MODE", DIGEST_MODES, "all")
+
+
+def normalize_digest_mode(value: Any, default: str = "ranked") -> str:
+    """Coerce a stored/CLI mode value; unknown or missing → ``default``."""
+    v = str(value or "").strip().lower()
+    return v if v in DIGEST_MODES else default
+
+
+def digest_mode_of(payload: Any, key: str = "mode") -> str:
+    """Mode recorded in a digest/manifest/checkpoint payload. Files written
+    before the mode existed carry no key and are ranked digests."""
+    if isinstance(payload, dict):
+        return normalize_digest_mode(payload.get(key), "ranked")
+    return "ranked"
+
+
+def digest_target(mode: str | None = None) -> int | None:
+    """Selection target for a mode: None (natural count) in all mode,
+    TOP_DIGEST_COUNT in ranked mode. Reads module globals at call time."""
+    mode = normalize_digest_mode(mode if mode is not None else DIGEST_MODE, "all")
+    return None if mode == "all" else TOP_DIGEST_COUNT
 
 # Zero-Cloud / Direct-Meta Stream Configuration
 # CONTRACT-PAIR: Must match DigestDataService.swift:directManifestURL (".../data_direct.json") (AUDIT-071)

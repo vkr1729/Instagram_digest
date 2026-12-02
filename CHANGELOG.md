@@ -1,3 +1,24 @@
+# Changelog — All-reels mode, B&W icon, grayscale default, iOS 27 (2026-12-02)
+
+- New default `DIGEST_MODE=all` (CLI `--mode all|ranked`): no ranking, no
+  caps, no 250 quota. Every reel posted in the window by followed creators,
+  one creator block after another in `sources.json` order, oldest first;
+  suggested (Tier 2) creators appended last the same way and tagged
+  `is_recommended`. Discovery reads up to `--limit-per-creator` reels per grid
+  (pinned included, date cutoff decides); enrichment stops per creator at the
+  first non-pinned pre-window reel (`enrich_stopped` banked for resume).
+  Tier 3 / `--expand` / top-up refuse all-mode digests; deploy floor is
+  non-empty, ad-hoc runs never shrink the live digest; byte budget skipped in
+  direct-stream mode. Digest, `data_direct.json`, `/api/digest-status` and
+  the health report carry/understand `"mode": "all"`. Ranked mode unchanged.
+- Black-and-white app icon (iOS + PWA); grayscale on by default (iOS + web);
+  sort label "Fair-Share Viral" → "Digest Order".
+- iOS 27+: deployment target 27.0, Release tuned (WMO -O, arm64, stripped),
+  iOS 27 AVAudioSession inactive/resumption notifications, CI on the GitHub
+  `xcode-27` runner. Deep review (`.workflow/DEEP_REVIEW_2026-12-02.md`):
+  all-mode login-wall breaker, seek completions hop to the main actor,
+  Keychain-stored GitHub PAT, Xcode 27 type-checker timeout fixed.
+
 # Changelog — Favorites + Tier 2 parity (2026-10-01)
 
 - Tier 2 parity (from weekly feedback): recommended creators now extract at

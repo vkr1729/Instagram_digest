@@ -65,6 +65,10 @@ def _isolate_test_environment(monkeypatch, request):
     monkeypatch.setattr(config, "COOKIE_FREE_MODE", False)
     monkeypatch.setattr(config, "DIRECT_STREAM_MODE", False)
     monkeypatch.setenv("DIRECT_STREAM_MODE", "false")
+    # Legacy suites assert ranked-mode semantics (caps, floors, Tier 3);
+    # all-mode behavior lives in tests/test_digest_mode_all.py.
+    monkeypatch.setattr(config, "DIGEST_MODE", "ranked")
+    monkeypatch.setenv("DIGEST_MODE", "ranked")
 
     # For any test outside the dedicated email unit tests, mock notifier methods
     # to guarantee zero network traffic or external side effects.
