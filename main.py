@@ -41,6 +41,98 @@ MIN_CANDIDATE_RATIO = 0.5      # fraction of the expected candidate count
 MAX_EMPTY_CREATOR_RATIO = 0.6  # fraction of creators that returned 0 reels
 MIN_DEPLOY_ITEMS = int(config.TOP_DIGEST_COUNT * 0.6)
 
+# All-mode enrichment early stop (creator grids are newest-first).
+ENRICH_STOP_MIN_GRID_INDEX = 3   # Instagram pins at most 3 reels at the top of a grid
+ENRICH_FAIL_STREAK_STOP = 3      # unreadable reels in a row before skipping a creator
+ENRICH_BANK_EVERY = 25           # checkpoint cadence for the all-mode enrichment loop
+# Unreadable reels in a row ACROSS creators before all-mode enrichment banks
+# and aborts: a mid-run login wall / soft block must never publish a
+# near-empty digest (all mode has no 150-reel floor to catch it).
+ENRICH_GLOBAL_FAIL_ABORT = 12
+
+
+def _min_deploy_items(mode: str | None, kind: str | None = None) -> int:
+    """Deploy floor for a digest of ``mode``.
+
+    ranked: MIN_DEPLOY_ITEMS (read at call time so tests can monkeypatch it).
+    all:    natural count, so any non-empty digest deploys — except an ad-hoc
+            run, which must never shrink the live digest (owner decision).
+    """
+    if config.normalize_digest_mode(mode, "ranked") != "all":
+        return MIN_DEPLOY_ITEMS
+    if kind == "ad-hoc":
+        return max(1, _digest_item_count())
+    return 1
+
+
+def _discovery_depth(category: str, limit_per_creator: int, digest_mode: str) -> int:
+    """Reels to collect from a creator's grid. Ranked keeps the legacy 5 (6 for
+    food) clamp; all mode takes everything up to ``limit_per_creator``."""
+    if digest_mode == "all":
+        return max(1, int(limit_per_creator))
+    return 6 if category == "food" else min(limit_per_creator, 5)
+
+
+def _stamp_discovery(reels: list[dict[str, Any]], handle: str) -> None:
+    """Remember which source a reel was discovered under and its grid slot, so
+    all-mode grouping survives collab re-attribution and the enrichment early
+    stop can reason about pinned/top-of-grid reels."""
+    h = str(handle or "").strip().lower().replace("@", "")
+    for idx, r in enumerate(reels):
+        if isinstance(r, dict):
+            r.setdefault("source_handle", h)
+            r.setdefault("grid_index", idx)
+
+
+def _all_mode_enrich_queue(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """All-mode replacement for the pass-1 shortlist: every discovered reel,
+    deduped by id (first wins), blacklisted creators dropped, discovery order
+    (creator by creator, newest-first within a grid) preserved."""
+    blacklist = ranker.get_blacklisted_creators()
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for c in candidates or []:
+        if not isinstance(c, dict) or not c.get("id") or c["id"] in seen:
+            continue
+        h = str(c.get("source_handle") or c.get("creator_handle") or "").lower().replace("@", "")
+        if h in blacklist:
+            continue
+        seen.add(c["id"])
+        out.append(c)
+    return out
+
+
+def _resequence_ranks(reels: list[dict[str, Any]], downloaded_paths: dict[str, Path]) -> None:
+    """Renumber ranks 1..N in feed order after drops, renaming the local
+    ``{rank:02d}_handle_id.mp4`` files to match (site_builder's local_url and
+    R2 keys derive from the prefix)."""
+    for idx, r in enumerate(reels, 1):
+        r["rank"] = idx
+        r["rank_display"] = f"#{idx:02d}"
+        p = downloaded_paths.get(r.get("id"))
+        if not p or not p.exists():
+            continue
+        head, sep, rest = p.name.partition("_")
+        if not sep or not head.isdigit():
+            continue
+        target = p.with_name(f"{idx:02d}_{rest}")
+        if target == p:
+            continue
+        try:
+            p.rename(target)
+            downloaded_paths[r["id"]] = target
+        except OSError as exc:
+            logger.warning("Could not re-prefix %s -> %s: %s", p.name, target.name, exc)
+
+
+def _live_digest_mode() -> str:
+    """Mode of the persisted live digest ("ranked" when missing/legacy)."""
+    try:
+        payload = json.loads(config.DIGEST_BATCH_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return "ranked"
+    return config.digest_mode_of(payload)
+
 
 def _filter_direct_playable(reels: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Filter reels for direct stream mode using site_builder._pick_playable.
@@ -251,7 +343,8 @@ def _sync_progress_usable(loaded_sync: dict[str, Any], limit_per_creator: int,
                           since_timestamp: int | None, resume: bool,
                           banked_age_days: int, kind: str | None = None,
                           cookie_free: bool = False,
-                          banked_age_hours: float | None = None) -> bool:
+                          banked_age_hours: float | None = None,
+                          digest_mode: str = "ranked") -> bool:
     """Resume gate: is this checkpoint this run's banked work?
 
     B5: resume runs exist to finish banked work — a drifted anchor is still
@@ -275,6 +368,9 @@ def _sync_progress_usable(loaded_sync: dict[str, Any], limit_per_creator: int,
         # finishes whatever kind is banked.
         and (resume or kind is None or loaded_sync.get("kind") in (None, kind))
         and (banked_cf == cookie_free)
+        # Never mix modes on a fresh run; a resume adopts the banked mode.
+        # Checkpoints from before the mode existed are ranked work.
+        and (resume or config.normalize_digest_mode(loaded_sync.get("digest_mode"), "ranked") == digest_mode)
         and loaded_sync.get("stage") in RESUMABLE_SYNC_STAGES
         and banked_age_days <= MAX_SYNC_RESUME_AGE_DAYS
     )
@@ -354,14 +450,15 @@ def _publish_manifest_to_r2() -> str | None:
         payload = json.loads(manifest_path.read_text(encoding="utf-8"))
         items = payload.get("items") if isinstance(payload, dict) else None
         items = [i for i in (items or []) if isinstance(i, dict)]
-        if len(items) < MIN_DEPLOY_ITEMS:
+        floor = _min_deploy_items(config.digest_mode_of(payload))
+        if len(items) < floor:
             logger.error(
                 "Manifest has %d items (minimum %d); not publishing to R2.",
-                len(items), MIN_DEPLOY_ITEMS,
+                len(items), floor,
             )
             return None
         missing = _verify_digest_r2_keys(items)
-        if missing and len(items) - len(missing) < MIN_DEPLOY_ITEMS:
+        if missing and len(items) - len(missing) < floor:
             logger.error(
                 "%d of %d reels missing from R2; not publishing manifest over the previous week.",
                 len(missing), len(items),
@@ -740,7 +837,9 @@ def _run_reconcile(week_id: str | None = None, deploy: bool = False) -> int:
         _record_seen_reel_ids([r for r in reels if str(r["id"]) in uploaded])
     except Exception:
         pass
-    ranker.save_digest_batch(items, run_date=week_id)
+    live_mode = config.digest_mode_of(digest)
+    mode_extra = {"mode": "all"} if live_mode == "all" else None
+    ranker.save_digest_batch(items, run_date=week_id, extra_manifest=mode_extra)
     try:
         _outbox_path(week_id).unlink(missing_ok=True)
     except OSError:
@@ -748,12 +847,13 @@ def _run_reconcile(week_id: str | None = None, deploy: bool = False) -> int:
     logger.info("Reconcile: merged %d reels; digest now %d items.", merged, len(items))
     url_map = {it["id"]: (it.get("r2_url") or it.get("video_url"))
                for it in items if it.get("id")}
-    site_builder.build_site(digest_data={"run_date": week_id, "items": items},
+    site_builder.build_site(digest_data={"run_date": week_id, "items": items, **(mode_extra or {})},
                             r2_uploaded_urls=url_map)
     if deploy:
-        if len(items) < MIN_DEPLOY_ITEMS:
+        reconcile_floor = _min_deploy_items(live_mode)
+        if len(items) < reconcile_floor:
             logger.error("Reconciled digest has %d items (< %d); refusing to deploy.",
-                         len(items), MIN_DEPLOY_ITEMS)
+                         len(items), reconcile_floor)
             return 2
         if not _publish_digest():
             _alert_sync_abort("deploy failed", "reconcile: R2 manifest and gh-pages push both failed")
@@ -956,11 +1056,12 @@ def run_full_sync(
     cookie_free: bool = False,
     force: bool = False,
     skip_email: bool = False,
+    digest_mode: str | None = None,
 ) -> int:
     """Execute complete end-to-end extraction, ranking, upload, and deployment pipeline."""
     try:
         with _pipeline_file_lock():
-            return _run_full_sync(dry_run, deploy, days_back, limit_per_creator, since_timestamp, resume, kind, cookie_free=cookie_free, force=force, skip_email=skip_email)
+            return _run_full_sync(dry_run, deploy, days_back, limit_per_creator, since_timestamp, resume, kind, cookie_free=cookie_free, force=force, skip_email=skip_email, digest_mode=digest_mode)
     except PipelineBusy as exc:
         logger.error("%s; refusing to start.", exc)
         return 3
@@ -977,19 +1078,21 @@ def _run_full_sync(
     cookie_free: bool = False,
     force: bool = False,
     skip_email: bool = False,
+    digest_mode: str | None = None,
 ) -> int:
     """Execute complete end-to-end extraction, ranking, upload, and deployment pipeline."""
     week_id = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     run_started_ts = time.time()
+    digest_mode = config.normalize_digest_mode(digest_mode or config.DIGEST_MODE, "all")
     if skip_email or dry_run:
         os.environ["SKIP_EMAIL"] = "1"
         setattr(config, "SKIP_EMAIL", True)
     if since_timestamp is not None:
-        logger.info("Starting Instagram Digest ad-hoc sync for week %s (since_ts=%d, days_back=%d, dry_run=%s, cookie_free=%s)...",
-                    week_id, since_timestamp, days_back, dry_run, cookie_free)
+        logger.info("Starting Instagram Digest ad-hoc sync for week %s (since_ts=%d, days_back=%d, dry_run=%s, cookie_free=%s, mode=%s)...",
+                    week_id, since_timestamp, days_back, dry_run, cookie_free, digest_mode)
     else:
-        logger.info("Starting Instagram Digest weekly sync for week %s (days_back=%d, dry_run=%s, cookie_free=%s)...",
-                    week_id, days_back, dry_run, cookie_free)
+        logger.info("Starting Instagram Digest weekly sync for week %s (days_back=%d, dry_run=%s, cookie_free=%s, mode=%s)...",
+                    week_id, days_back, dry_run, cookie_free, digest_mode)
 
     # 0. Session pre-check FIRST (before the multi-hour agy + scrape work):
     # a dead login must abort in seconds, not after burning a full run.
@@ -1101,9 +1204,15 @@ def _run_full_sync(
             if _sync_progress_usable(loaded_sync, limit_per_creator, since_timestamp,
                                        resume, banked_age_days, kind=kind,
                                        cookie_free=cookie_free,
-                                       banked_age_hours=banked_age_hours):
+                                       banked_age_hours=banked_age_hours,
+                                       digest_mode=digest_mode):
                 sync_progress = loaded_sync
                 kind = loaded_sync.get("kind") or kind
+                banked_mode = config.normalize_digest_mode(loaded_sync.get("digest_mode"), "ranked")
+                if banked_mode != digest_mode:
+                    logger.warning("Resume adopts the banked digest mode %r (requested %r).",
+                                   banked_mode, digest_mode)
+                    digest_mode = banked_mode
                 # P2-17: a resume keeps the ORIGINAL run start as the weekly
                 # anchor — reels posted mid-run must not fall between runs.
                 _banked_start = loaded_sync.get("run_started_ts")
@@ -1153,6 +1262,7 @@ def _run_full_sync(
             return 2
         logger.warning("--resume: no usable banked sync work; not starting a fresh sync.")
         return 0
+    all_mode = digest_mode == "all"
     # Rec #5: fresh gate per run — the dashboard server lives for days.
     try:
         extractor.reset_gate()
@@ -1173,7 +1283,7 @@ def _run_full_sync(
             "version": 1, "week_id": week_id,
             "days_back": days_back, "limit_per_creator": limit_per_creator,
             "since_timestamp": since_timestamp, "stage": stage, "kind": kind,
-            "cookie_free": cookie_free,
+            "cookie_free": cookie_free, "digest_mode": digest_mode,
             # P2-17: anchor resumes to the ORIGINAL run start, not the resume
             # moment — reels posted mid-run must not fall between two runs.
             "run_started_ts": run_started_ts,
@@ -1240,7 +1350,9 @@ def _run_full_sync(
         if isinstance(r, dict) and r.get("id")
     ]
 
-    if sync_progress and (
+    # All mode has no target, so there is no deficit to top up: banked ranked
+    # / shortfall_paused work goes straight back to downloads.
+    if not all_mode and sync_progress and (
         sync_progress.get("stage") == "shortfall_paused"
         or (
             sync_progress.get("stage") in RANKED_SYNC_STAGES
@@ -1263,7 +1375,10 @@ def _run_full_sync(
                 if url:
                     banked_urls_map[rid] = url
 
-    elif sync_progress and sync_progress.get("stage") in RANKED_SYNC_STAGES:
+    elif sync_progress and (
+        sync_progress.get("stage") in RANKED_SYNC_STAGES
+        or (all_mode and sync_progress.get("stage") == "shortfall_paused")
+    ):
         if banked_ranked:
             resume_ranked = banked_ranked
             logger.info(
@@ -1436,6 +1551,7 @@ def _run_full_sync(
                                 and cached.get("days_back") == days_back
                                 and cached.get("limit_per_creator") == limit_per_creator
                                 and bool(cached.get("cookie_free", False)) == cookie_free
+                                and config.normalize_digest_mode(cached.get("digest_mode"), "ranked") == digest_mode
                             )
                             if isinstance(cached_items, list) and params_match:
                                 candidates = [
@@ -1473,9 +1589,14 @@ def _run_full_sync(
                     if not handle:
                         continue
                     cat = src.get("category", "")
-                    max_candidate_reels = 6 if cat == "food" else min(limit_per_creator, 5)
+                    max_candidate_reels = _discovery_depth(cat, limit_per_creator, digest_mode)
                     per_source.append((src, handle, max_candidate_reels))
-                expected_total = sum(max_n for _, _, max_n in per_source)
+                # Viability is judged against the legacy depth in both modes: a
+                # deeper all-mode grid read must not inflate the expectation.
+                expected_total = sum(
+                    _discovery_depth(src.get("category", ""), limit_per_creator, "ranked")
+                    for src, _, _ in per_source
+                )
                 remaining_sources = [
                     (src, handle, max_n) for src, handle, max_n in per_source
                     if handle not in done_map
@@ -1502,6 +1623,8 @@ def _run_full_sync(
                         except Exception as popup_err:
                             logger.warning("Failed raising cookie attention popup: %s", popup_err)
                         return 2
+                    # All mode keeps pinned reels: the date cutoff decides.
+                    _disc_kw: dict[str, Any] = {"include_pinned": True} if all_mode else {}
                     try:
                         def _extract_with_backoff(handle, max_candidate_reels):
                             # Rate limits sleep through the night instead of killing
@@ -1520,6 +1643,7 @@ def _run_full_sync(
                                             fast_mode=True,  # Fast discovery from reels tab
                                             session=session,
                                             cookie_free=cookie_free,
+                                            **_disc_kw,
                                         )
                                     except TypeError:
                                         return extractor.extract_creator_reels(
@@ -1528,6 +1652,7 @@ def _run_full_sync(
                                             days_back=days_back,
                                             fast_mode=True,
                                             session=session,
+                                            **_disc_kw,
                                         )
                                 except extractor.InstagramChallenged:
                                     if cookie_free:
@@ -1570,6 +1695,8 @@ def _run_full_sync(
                             cat = src.get("category", "")
                             logger.info("[%d/%d] Extracting candidate reels for @%s (%s)...", idx, len(remaining_sources), handle, cat)
                             reels = _extract_with_backoff(handle, max_candidate_reels)
+                            if all_mode:
+                                _stamp_discovery(reels, handle)
                             done_map[handle] = not reels
                             visited_this_run += 1
                             if not reels:
@@ -1685,6 +1812,7 @@ def _run_full_sync(
                             "days_back": days_back,
                             "limit_per_creator": limit_per_creator,
                             "cookie_free": cookie_free,
+                            "digest_mode": digest_mode,
                             "written_at": time.time(),
                             "candidates": candidates,
                         })
@@ -1714,22 +1842,27 @@ def _run_full_sync(
                             if i < len(rec_by_cat.get(c, [])):
                                 ordered_recs.append(rec_by_cat[c][i])
 
+                    tier2_blacklist = ranker.get_blacklisted_creators() if all_mode else set()
+                    tier2_visits = 0
                     for rec in ordered_recs:
                         h = rec.get("handle", "")
                         if not h or h in done_map:
+                            continue
+                        if all_mode and h.lower().replace("@", "") in tier2_blacklist:
                             continue
                         # Tier 2 must pull its weight: the pool-size stop only
                         # applies once Tier 1+2 candidates can plausibly clear
                         # the 150 deploy floor after date-filtering +
                         # enrichment attrition (~50% => 2x floor cover banked).
+                        # All mode has no target: every suggested creator is visited.
                         floor_cover = MIN_DEPLOY_ITEMS * 2
-                        if len(candidates) >= max(config.TOP_DIGEST_COUNT * 2, floor_cover) \
+                        if not all_mode and len(candidates) >= max(config.TOP_DIGEST_COUNT * 2, floor_cover) \
                                 and visited_this_run >= 18:
                             logger.info("Candidate pool reached %d; stopping Tier 2 recommended discovery.", len(candidates))
                             break
                         try:
                             logger.info("Tier 2: Extracting reels for recommended @%s (%s)...", h, rec.get("category", ""))
-                            rec_depth = 6 if rec.get("category") == "food" else min(limit_per_creator, 5)
+                            rec_depth = _discovery_depth(rec.get("category", ""), limit_per_creator, digest_mode)
                             try:
                                 rec_reels = extractor.extract_creator_reels(
                                     handle=h,
@@ -1737,7 +1870,7 @@ def _run_full_sync(
                                     days_back=days_back,
                                     fast_mode=True,
                                     session=session,
-                                    include_pinned=False,
+                                    include_pinned=all_mode,
                                     cookie_free=cookie_free,
                                 )
                             except TypeError:
@@ -1747,15 +1880,31 @@ def _run_full_sync(
                                     days_back=days_back,
                                     fast_mode=True,
                                     session=session,
-                                    include_pinned=False,
+                                    include_pinned=all_mode,
                                 )
                             done_map[h] = not rec_reels
                             visited_this_run += 1
+                            tier2_visits += 1
+                            if all_mode:
+                                _stamp_discovery(rec_reels, h)
                             for r in rec_reels:
                                 r["is_recommended"] = True
                             candidates.extend(rec_reels)
                             mu, sigma, floor = CREATOR_PAUSE
                             extractor.human_pause(mu=mu, sigma=sigma, floor=floor)
+                            if all_mode:
+                                if tier2_visits % CREATOR_BREAK_EVERY == 0:
+                                    rest = random.uniform(*CREATOR_BREAK_SECS)
+                                    logger.info("Low-profile break: resting %.0fs after %d suggested creators...",
+                                                rest, tier2_visits)
+                                    time.sleep(rest)
+                                if tier2_visits % 5 == 0:
+                                    _write_sync_progress("extracting", {
+                                        "done": done_map, "candidates": candidates,
+                                        "extraction_complete": True,
+                                        "total_sources": extraction_total,
+                                        "recommended_creators": recommended_creators,
+                                    })
                         except extractor.InstagramBlocked as challenge_err:
                             if cookie_free:
                                 logger.warning("Tier 2 challenge on recommended @%s in cookie-free mode (%s); soft-skipping.",
@@ -1823,6 +1972,9 @@ def _run_full_sync(
                 if banked_shortlist is not None:
                     shortlist = banked_shortlist
                     logger.info("Reusing %d banked shortlist reels from sync progress.", len(shortlist))
+                elif all_mode:
+                    shortlist = _all_mode_enrich_queue(candidates)
+                    logger.info("All mode: enriching all %d discovered reels (no shortlist ranking).", len(shortlist))
                 else:
                     shortlist = ranker.rank_top_reels(
                         candidates=candidates,
@@ -1851,6 +2003,22 @@ def _run_full_sync(
                 else:
                     logger.info("Enriching shortlist of %d reels via media-info API first (cutoff_ts=%s)...", len(shortlist), cutoff_ts)
 
+                # All-mode early stop state (grids are newest-first): once a
+                # creator yields a non-pinned reel older than the cutoff, the
+                # rest of that creator's grid is older still.
+                def _src_handle(r: dict[str, Any]) -> str:
+                    return str(r.get("source_handle") or r.get("creator_handle") or "").lower().replace("@", "")
+                src_by_id: dict[str, str] = {c["id"]: _src_handle(c) for c in shortlist if c.get("id")}
+                stop_handles: set[str] = set(
+                    (sync_progress or {}).get("enrich_stopped") or []) if all_mode else set()
+                fresh_seen: set[str] = {
+                    src_by_id.get(rid, "") for rid, e in enriched_by_id.items()
+                    if not e.get("is_pinned")
+                } if all_mode else set()
+
+                def _stop_extra() -> dict[str, Any]:
+                    return {"enrich_stopped": sorted(stop_handles)} if all_mode else {}
+
                 api_prefiltered: list[dict[str, Any]] = todo
                 if todo and not dry_run and not cookie_free:
                     try:
@@ -1870,6 +2038,7 @@ def _run_full_sync(
                             "enriched": list(enriched_by_id.values()),
                             "extraction_complete": True,
                             "recommended_creators": recommended_creators,
+                            **_stop_extra(),
                         })
                         _alert_sync_abort("instagram challenge-gated",
                                           f"{challenge_err}")
@@ -1892,6 +2061,11 @@ def _run_full_sync(
                         api_prefiltered = todo
                 elif todo and cookie_free:
                     logger.info("Cookie-free mode active: media-info API bypassed; enriching %d shortlist reels via browser.", len(todo))
+                if all_mode and api_prefiltered is not todo:
+                    api_prefiltered = [
+                        r for r in api_prefiltered
+                        if not (r.get("is_pinned") and 0 < (ranker._coerce_timestamp(r.get("timestamp")) or 0) < cutoff_ts)
+                    ]
                 for r in api_prefiltered:
                     if r.get("id") and (r.get("timestamp") or enriched_by_id.get(r.get("id"), {}).get("timestamp")):
                         enriched_by_id[r["id"]] = r
@@ -1905,7 +2079,7 @@ def _run_full_sync(
                     # Per-reel browser fallback, API misses only.
                     # Serial enrichment contract (max_workers=ENRICH_WORKERS == 1):
                     # Reuse the existing authenticated `session` directly on the main thread.
-                    def _enrich_item(r: dict[str, Any]) -> dict[str, Any] | None:
+                    def _fetch_item(r: dict[str, Any]) -> dict[str, Any] | None:
                         try:
                             mu, sigma, floor = ENRICH_PAUSE
                             if not dry_run:
@@ -1914,12 +2088,7 @@ def _run_full_sync(
                                 m = extractor.extract_single_reel_metadata(r, session=session, cookie_free=cookie_free)
                             except TypeError:
                                 m = extractor.extract_single_reel_metadata(r, session=session)
-                            if not m:
-                                return None
-                            # Pinned reels are exempt from cutoff date
-                            if not m.get("is_pinned") and (m.get("timestamp") or 0) < cutoff_ts:
-                                return None
-                            return m
+                            return m or None
                         except extractor.InstagramBlocked:
                             if cookie_free:
                                 return None
@@ -1928,9 +2097,70 @@ def _run_full_sync(
                             logger.debug("Enrichment error on reel %s: %s", r.get("id"), exc)
                             return None
 
+                    def _in_window(m: dict[str, Any]) -> bool:
+                        # Ranked: pinned reels are exempt from the cutoff date.
+                        # All: every reel must be posted inside the window.
+                        if not all_mode and m.get("is_pinned"):
+                            return True
+                        return (m.get("timestamp") or 0) >= cutoff_ts
+
+                    def _enrich_item(r: dict[str, Any]) -> dict[str, Any] | None:
+                        m = _fetch_item(r)
+                        return m if m and _in_window(m) else None
+
+                    fail_streak: dict[str, int] = {}
+                    global_fail = 0
+                    processed = 0
+                    early_skipped = 0
                     challenged_reel = None
                     for r in still_missing:
                         try:
+                            if all_mode:
+                                h = src_by_id.get(r.get("id")) or _src_handle(r)
+                                if h in stop_handles or fail_streak.get(h, 0) >= ENRICH_FAIL_STREAK_STOP:
+                                    early_skipped += 1
+                                    continue
+                                m = _fetch_item(r)
+                                processed += 1
+                                ts = ranker._coerce_timestamp((m or {}).get("timestamp"))
+                                pinned = bool((m or {}).get("is_pinned") or r.get("is_pinned"))
+                                res = None
+                                if not m or ts <= 0:
+                                    fail_streak[h] = fail_streak.get(h, 0) + 1
+                                    global_fail += 1
+                                    if global_fail >= ENRICH_GLOBAL_FAIL_ABORT:
+                                        challenged_reel = extractor.InstagramBlocked(
+                                            f"{global_fail} consecutive unreadable reels across creators "
+                                            "(login wall / soft block suspected)")
+                                        break
+                                else:
+                                    global_fail = 0
+                                    fail_streak[h] = 0
+                                    if ts >= cutoff_ts:
+                                        res = m
+                                        res.setdefault("source_handle", h)
+                                        if pinned:
+                                            res["is_pinned"] = True
+                                        else:
+                                            fresh_seen.add(h)
+                                    elif not pinned and (
+                                        int(r.get("grid_index") or 0) >= ENRICH_STOP_MIN_GRID_INDEX
+                                        or h in fresh_seen
+                                    ):
+                                        stop_handles.add(h)
+                                if res and res.get("id"):
+                                    enriched_by_id[res["id"]] = res
+                                    newly_enriched += 1
+                                if processed % ENRICH_BANK_EVERY == 0:
+                                    _write_sync_progress("enriched", {
+                                        "candidates": candidates,
+                                        "shortlist": shortlist,
+                                        "enriched": list(enriched_by_id.values()),
+                                        "extraction_complete": True,
+                                        "recommended_creators": recommended_creators,
+                                        **_stop_extra(),
+                                    })
+                                continue
                             res = _enrich_item(r)
                             if res and res.get("id"):
                                 enriched_by_id[res["id"]] = res
@@ -1960,6 +2190,7 @@ def _run_full_sync(
                             "enriched": list(enriched_by_id.values()),
                             "extraction_complete": True,
                             "recommended_creators": recommended_creators,
+                            **_stop_extra(),
                         })
                         _alert_sync_abort("instagram challenge-gated", str(challenged_reel))
                         try:
@@ -1976,6 +2207,12 @@ def _run_full_sync(
                             logger.warning("Failed raising cookie attention popup: %s", popup_err)
                         session.close()
                         return 2
+                    if all_mode:
+                        logger.info(
+                            "All-mode enrichment: %d reels fetched, %d skipped by the per-creator early stop "
+                            "(%d creators stopped at their first pre-window reel).",
+                            processed, early_skipped, len(stop_handles),
+                        )
 
                 enriched = [enriched_by_id[rid] for rid in shortlist_ids if rid in enriched_by_id]
                 logger.info("Enriched %d valid reels within date window out of %d candidates.", len(enriched), len(shortlist))
@@ -1985,18 +2222,49 @@ def _run_full_sync(
                     "enriched": enriched,
                     "extraction_complete": True,
                     "recommended_creators": recommended_creators,
+                    **_stop_extra(),
                 })
 
-                # Pass 2: Final ranking on enriched candidates only.
+                # Pass 2: Final selection on enriched candidates only.
                 # Cross-week dedup first: drop reels published in a recent
                 # digest so they cannot resurface week after week.
                 enriched = _filter_seen_reel_ids(enriched)
-                ranked_reels = ranker.rank_top_reels(
-                    candidates=enriched,
-                    sources=all_sources,
-                    top_n=config.TOP_DIGEST_COUNT,
-                    max_per_creator=caps_map,
-                )
+                if all_mode:
+                    # Enrichment rebuilds reel dicts; restore the discovery
+                    # handle so collab re-attribution can't move a reel to
+                    # another creator's block.
+                    for e in enriched:
+                        if src_by_id.get(e.get("id")):
+                            e.setdefault("source_handle", src_by_id[e["id"]])
+                    followed_lc = {str(s.get("handle", "")).lower().replace("@", "")
+                                   for s in active_sources if s.get("handle")}
+                    try:
+                        rec_for_order = recommendations.finalize_recommendations(
+                            recommended_creators, followed_lc)
+                    except Exception as rec_err:
+                        logger.warning("Could not re-finalize suggested creators (%s); using the run's list.", rec_err)
+                        rec_for_order = recommended_creators
+                    ranked_reels = ranker.order_all_reels(enriched, active_sources, rec_for_order)
+                    # Creators whose whole first grid page was in-window may
+                    # have posted more than discovery could see.
+                    saturated = sorted({
+                        h for h in {src_by_id.get(c.get("id"), "") for c in shortlist}
+                        if h and h not in stop_handles
+                        and sum(1 for c in shortlist if src_by_id.get(c.get("id")) == h) >= limit_per_creator
+                    })
+                    if saturated:
+                        logger.warning(
+                            "All mode: %d creators filled the discovery depth (%d) without reaching "
+                            "the cutoff; they may have more reels this week: %s",
+                            len(saturated), limit_per_creator, saturated[:15],
+                        )
+                else:
+                    ranked_reels = ranker.rank_top_reels(
+                        candidates=enriched,
+                        sources=all_sources,
+                        top_n=config.TOP_DIGEST_COUNT,
+                        max_per_creator=caps_map,
+                    )
 
                 # Pass 3: External Reels Discovery (Tier 3). Capped by share:
                 # externals are lower-signal by design (estimated views,
@@ -2005,17 +2273,22 @@ def _run_full_sync(
                 # most MAX_EXTERNAL_SHARE of the digest and stops after
                 # MAX_FEED_EVALUATIONS evals; the rest stays a deficit for
                 # shortfall_paused + resume instead of a grind.
-                deficit = config.TOP_DIGEST_COUNT - len(ranked_reels)
-                max_external = int(config.TOP_DIGEST_COUNT * config.MAX_EXTERNAL_SHARE)
-                tier3_target = min(deficit, max(max_external,
-                                                MIN_DEPLOY_ITEMS - len(ranked_reels)))
-                if tier3_target < deficit:
-                    logger.info(
-                        "Tier 3 share cap: filling %d of %d deficit (max %.0f%% externals); "
-                        "remainder stays a deficit for resume.",
-                        tier3_target, deficit, config.MAX_EXTERNAL_SHARE * 100,
-                    )
-                if cookie_free:
+                if all_mode:
+                    deficit = tier3_target = 0
+                else:
+                    deficit = config.TOP_DIGEST_COUNT - len(ranked_reels)
+                    max_external = int(config.TOP_DIGEST_COUNT * config.MAX_EXTERNAL_SHARE)
+                    tier3_target = min(deficit, max(max_external,
+                                                    MIN_DEPLOY_ITEMS - len(ranked_reels)))
+                    if tier3_target < deficit:
+                        logger.info(
+                            "Tier 3 share cap: filling %d of %d deficit (max %.0f%% externals); "
+                            "remainder stays a deficit for resume.",
+                            tier3_target, deficit, config.MAX_EXTERNAL_SHARE * 100,
+                        )
+                if all_mode:
+                    logger.info("All mode: Tier 3 external feed discovery disabled (no target to fill).")
+                elif cookie_free:
                     logger.info("Cookie-free mode active: skipping Tier 3 feed discovery.")
                 elif deficit > 0 and not dry_run and tier3_target > 0:
                     logger.info(
@@ -2140,6 +2413,10 @@ def _run_full_sync(
         _alert_sync_abort("no qualifying reels", "Top Digest selection came back empty")
         return 2
 
+    # Deploy floor: ranked keeps MIN_DEPLOY_ITEMS; all mode has a natural
+    # count (any non-empty digest), except ad-hoc runs never shrink the live one.
+    deploy_floor = _min_deploy_items(digest_mode, kind)
+
     # 5. Media Download (local-only), Byte-Budget + Shortfall Gates, Scoped JIT
     # Purge, then R2 Upload. Owner-mandated order: no R2 mutation before the
     # shortfall gate — the full digest must be playable on local disk first.
@@ -2228,6 +2505,8 @@ def _run_full_sync(
 
         # Drop reels whose downloads failed
         ranked_reels = [r for r in ranked_reels if r["id"] in downloaded_paths]
+        if all_mode:
+            _resequence_ranks(ranked_reels, downloaded_paths)
 
         # 5B: 5.8 GB Byte-Budget Guard
         # If reels balloon in size (e.g. 4K/high bitrate), cap the batch at the highest-scoring
@@ -2236,10 +2515,13 @@ def _run_full_sync(
         budgeted_reels: list[dict[str, Any]] = []
         total_batch_bytes = 0
         budget_capped = False
+        # All mode in direct-stream mode never uploads to R2: no byte cap, the
+        # count stays natural. R2 mode keeps every quota guard.
+        skip_budget = all_mode and getattr(config, "DIRECT_STREAM_MODE", False)
         for r in ranked_reels:
             fpath = downloaded_paths.get(r["id"])
             fsize = fpath.stat().st_size if fpath and fpath.exists() else 0
-            if total_batch_bytes + fsize > max_feed_bytes and len(budgeted_reels) >= MIN_DEPLOY_ITEMS:
+            if not skip_budget and total_batch_bytes + fsize > max_feed_bytes and len(budgeted_reels) >= deploy_floor:
                 logger.warning(
                     "Byte budget reached: capping digest at %d reels (%.1f MB / max %.1f MB) to protect 6 GB R2 headroom.",
                     len(budgeted_reels), total_batch_bytes / (1024 * 1024), max_feed_bytes / (1024 * 1024)
@@ -2259,24 +2541,29 @@ def _run_full_sync(
         # resume / feed top-up.
         prev_count = _digest_item_count()
         if not ranked_reels or (
-            (prev_count >= MIN_DEPLOY_ITEMS or deploy) and len(ranked_reels) < MIN_DEPLOY_ITEMS
+            (prev_count >= deploy_floor or deploy) and len(ranked_reels) < deploy_floor
         ):
             logger.error(
                 "Only %d playable reels (previous digest: %d, minimum %d required); "
                 "preserving work as shortfall_paused checkpoint.",
-                len(ranked_reels), prev_count, MIN_DEPLOY_ITEMS,
+                len(ranked_reels), prev_count, deploy_floor,
             )
-            _write_sync_progress("shortfall_paused", {
+            paused: dict[str, Any] = {
                 "ranked": ranked_reels,
                 "recommended_creators": recommended_creators,
                 "downloaded_paths": {rid: str(p) for rid, p in downloaded_paths.items() if p.exists()},
                 "uploaded_url_map": uploaded_url_map,
-                "deficit": config.TOP_DIGEST_COUNT - len(ranked_reels),
-            })
-            _alert_sync_abort(
-                "digest shortfall paused",
-                f"only {len(ranked_reels)} playable reels (minimum {MIN_DEPLOY_ITEMS} required) - checkpoint preserved for resume",
-            )
+            }
+            if not all_mode:
+                paused["deficit"] = config.TOP_DIGEST_COUNT - len(ranked_reels)
+            _write_sync_progress("shortfall_paused", paused)
+            if all_mode and kind == "ad-hoc" and ranked_reels:
+                reason = (f"ad-hoc run found {len(ranked_reels)} reels, fewer than the live digest's "
+                          f"{deploy_floor}; live digest kept, work preserved")
+            else:
+                reason = (f"only {len(ranked_reels)} playable reels (minimum {deploy_floor} required)"
+                          " - checkpoint preserved for resume")
+            _alert_sync_abort("digest shortfall paused", reason)
             return 2
 
         # 5D: Pre-upload purge of all previous weeks' videos in R2 (scoped:
@@ -2313,6 +2600,8 @@ def _run_full_sync(
                 logger.warning("Direct mode: dropping %d reels with no valid Meta CDN URL: %s", len(dead), dead[:10])
             ranked_reels = playable
             dropped = dead
+            if all_mode and dead:
+                _resequence_ranks(ranked_reels, downloaded_paths)
         else:
             if config.R2_ACCOUNT_ID:
                 storage_r2.purge_previous_weeks_videos(current_week_id=week_id)
@@ -2334,9 +2623,9 @@ def _run_full_sync(
 
                     used, _ = storage_r2.get_bucket_storage_usage()
                     headroom = config.R2_STORAGE_QUOTA_BYTES - 200 * 1024 * 1024
-                    while used >= 0 and len(ranked_reels) > MIN_DEPLOY_ITEMS \
+                    while used >= 0 and len(ranked_reels) > deploy_floor \
                             and used + _new_bytes(ranked_reels) >= headroom:
-                        ranked_reels = ranked_reels[:max(MIN_DEPLOY_ITEMS, len(ranked_reels) - 5)]
+                        ranked_reels = ranked_reels[:max(deploy_floor, len(ranked_reels) - 5)]
                         budget_capped = True
                     total_batch_bytes = _new_bytes(ranked_reels)
                     if not storage_r2.check_preflight_quota(estimated_new_bytes=total_batch_bytes):
@@ -2444,7 +2733,7 @@ def _run_full_sync(
                     "recommended_creators": recommended_creators,
                     "downloaded_paths": {rid: str(p) for rid, p in downloaded_paths.items() if p.exists()},
                     "uploaded_url_map": uploaded_url_map,
-                    "deficit": config.TOP_DIGEST_COUNT,
+                    **({} if all_mode else {"deficit": config.TOP_DIGEST_COUNT}),
                 })
                 _alert_sync_abort(
                     "zero playable reels",
@@ -2463,7 +2752,7 @@ def _run_full_sync(
                     "recommended_creators": recommended_creators,
                     "downloaded_paths": {rid: str(p) for rid, p in downloaded_paths.items() if p.exists()},
                     "uploaded_url_map": uploaded_url_map,
-                    "deficit": config.TOP_DIGEST_COUNT,
+                    **({} if all_mode else {"deficit": config.TOP_DIGEST_COUNT}),
                 })
                 _alert_sync_abort(
                     "zero playable reels",
@@ -2472,33 +2761,35 @@ def _run_full_sync(
                 return 2
 
         if getattr(config, "DIRECT_STREAM_MODE", False):
-            if len(ranked_reels) < MIN_DEPLOY_ITEMS:
+            if len(ranked_reels) < deploy_floor:
                 logger.error(
                     "Direct mode: only %d playable reels (minimum %d required); "
                     "refusing to save or deploy over previous digest.",
-                    len(ranked_reels), MIN_DEPLOY_ITEMS,
+                    len(ranked_reels), deploy_floor,
                 )
                 _write_sync_progress("shortfall_paused", {
                     "ranked": publish_set,
                     "recommended_creators": recommended_creators,
                     "downloaded_paths": {rid: str(p) for rid, p in downloaded_paths.items() if p.exists()},
                     "uploaded_url_map": uploaded_url_map,
-                    "deficit": config.TOP_DIGEST_COUNT - len(ranked_reels),
+                    **({} if all_mode else {"deficit": config.TOP_DIGEST_COUNT - len(ranked_reels)}),
                 })
                 _alert_sync_abort(
                     "direct mode shortfall",
-                    f"only {len(ranked_reels)} playable reels (minimum {MIN_DEPLOY_ITEMS}) - checkpoint preserved for resume",
+                    f"only {len(ranked_reels)} playable reels (minimum {deploy_floor}) - checkpoint preserved for resume",
                 )
                 return 2
         else:
-            if deploy and len(ranked_reels) < MIN_DEPLOY_ITEMS:
+            if deploy and len(ranked_reels) < deploy_floor:
                 logger.error(
                     "Only %d playable reels (minimum %d required); refusing to deploy over previous digest.",
-                    len(ranked_reels), MIN_DEPLOY_ITEMS)
+                    len(ranked_reels), deploy_floor)
                 _alert_sync_abort("deploy refused",
-                                  f"only {len(ranked_reels)} playable reels (minimum {MIN_DEPLOY_ITEMS})")
+                                  f"only {len(ranked_reels)} playable reels (minimum {deploy_floor})")
                 return 2
-        extra_manifest = {"budget_capped": True} if budget_capped else None
+        extra_manifest: dict[str, Any] | None = {"budget_capped": True} if budget_capped else None
+        if all_mode:
+            extra_manifest = {**(extra_manifest or {}), "mode": "all"}
         ranker.save_digest_batch(ranked_reels, run_date=week_id, extra_manifest=extra_manifest)
 
         # Rec #3: post-publish integrity — drop reels whose keys are missing
@@ -2521,15 +2812,15 @@ def _run_full_sync(
                 "downloaded_paths": {rid: str(p) for rid, p in downloaded_paths.items() if p.exists()},
                 "uploaded_url_map": uploaded_url_map,
             })
-            if deploy and len(kept) < MIN_DEPLOY_ITEMS:
+            if deploy and len(kept) < deploy_floor:
                 logger.error(
                     "Only %d playable reels after R2 verify (minimum %d required); "
                     "refusing to deploy and preserving previous digest.",
-                    len(kept), MIN_DEPLOY_ITEMS
+                    len(kept), deploy_floor
                 )
                 _alert_sync_abort(
                     "deploy refused",
-                    f"only {len(kept)} playable reels after R2 verify (minimum {MIN_DEPLOY_ITEMS})",
+                    f"only {len(kept)} playable reels after R2 verify (minimum {deploy_floor})",
                 )
                 return 2
             ranked_reels = kept
@@ -2569,9 +2860,13 @@ def _run_full_sync(
         # live digest (data/top100_digest.json + data/digests/<week>.json)
         # that the dashboard serves and that --build-only/--deploy read.
         logger.info(
-            "Dry-run complete: %d reels ranked; live digest left untouched.",
-            len(ranked_reels),
+            "Dry-run complete: %d reels %s; live digest left untouched.",
+            len(ranked_reels), "ordered (all mode)" if all_mode else "ranked",
         )
+        if all_mode:
+            for r in ranked_reels[:40]:
+                logger.info("  %s @%s%s ts=%s", r.get("rank_display"), r.get("creator_handle"),
+                            " [suggested]" if r.get("is_recommended") else "", r.get("timestamp"))
 
     if dry_run:
         # Dry-run contract: zero mutations. build_site() prunes share pages /
@@ -2583,7 +2878,8 @@ def _run_full_sync(
 
     # 8. Compile Variant 1A Static Viewer Site
     r2_index, local_index = site_builder.build_site(
-        digest_data={"run_date": week_id, "items": ranked_reels},
+        digest_data={"run_date": week_id, "items": ranked_reels,
+                     **({"mode": "all"} if all_mode else {})},
         r2_uploaded_urls=uploaded_url_map if not dry_run else None,
     )
 
@@ -2612,7 +2908,8 @@ def _run_full_sync(
         # 10. Send notification email confirming weekly refresh
         try:
             import notifier
-            ext_cnt = sum(1 for r in ranked_reels if r.get("is_external"))
+            ext_cnt = sum(1 for r in ranked_reels
+                          if r.get("is_external") or (all_mode and r.get("is_recommended")))
             fol_cnt = len(ranked_reels) - ext_cnt
             # Rec #6 (slim): one storage-vs-cap line so Saturday's email
             # says what shipped and what it cost. Best-effort, never fatal.
@@ -2635,7 +2932,7 @@ def _run_full_sync(
                 top_reels=ranked_reels[:5],
                 site_url=config.PAGES_BASE_URL if deploy else None,
                 recommended=recommended_creators,
-                target=config.TOP_DIGEST_COUNT,
+                target=config.digest_target(digest_mode),
                 storage_note=storage_note,
             )
         except Exception as exc:
@@ -2679,6 +2976,17 @@ def _run_expand(target_count: int = 100, deploy: bool = False) -> int:
     if not existing_items:
         logger.error("Active digest has 0 items. Run full sync first.")
         return 1
+
+    if config.digest_mode_of(digest_data) == "all":
+        # An all-mode digest already holds every reel of the week; there is no
+        # target to top up. Retire stale expand checkpoints so resume_pending.sh
+        # does not repeat this refusal at every login.
+        for stale in config.DATA_DIR.glob("expand_checkpoint_*.json"):
+            _retire_sync_file(stale, "expand refused (all mode)")
+        logger.error("Expand refused: the live digest is an all-reels digest (no target to fill).")
+        _alert_sync_abort("expand refused (all mode)",
+                          "an all-mode digest has no target; use --mode ranked for a ranked digest")
+        return 2
 
     # An expansion belongs to the digest's week, not the calendar day it runs
     # on: R2 keys, local files, checkpoints and the pruner are all keyed on
@@ -3230,7 +3538,9 @@ def _estimate_run(since_ts_override: int | None = None) -> int:
     except Exception:
         pass
     quota = config.R2_STORAGE_QUOTA_BYTES
-    print(f"Estimated batch : {batch_bytes / 1073741824:.2f} GB ({config.TOP_DIGEST_COUNT} reels)")
+    _target = config.digest_target()
+    print(f"Estimated batch : {batch_bytes / 1073741824:.2f} GB "
+          f"({_target if _target is not None else 'natural count, all-mode'} reels)")
     print(f"R2 current     : {current_bytes / 1073741824:.2f} GB ({count} objects)")
     print(f"Quota (safety) : {quota / 1073741824:.2f} GB")
     projected = current_bytes + batch_bytes
@@ -3253,26 +3563,30 @@ def _deploy_only() -> int:
     """Deploy the compiled site to GitHub Pages and Cloudflare R2 (lock must be held)."""
     if getattr(config, "DIRECT_STREAM_MODE", False):
         count = 0
+        manifest_mode = _live_digest_mode()
         try:
             m_path = config.direct_manifest_file()
             if m_path.exists():
                 payload = json.loads(m_path.read_text(encoding="utf-8"))
                 items = payload.get("items", []) if isinstance(payload, dict) else []
                 count = len(items)
+                manifest_mode = config.digest_mode_of(payload)
         except Exception as exc:
             logger.error("Failed reading direct manifest for deploy check: %s", exc)
             return 2
-        if count < MIN_DEPLOY_ITEMS:
+        floor = _min_deploy_items(manifest_mode)
+        if count < floor:
             logger.error(
                 "Direct manifest has %d items (< minimum %d required); refusing to deploy over previous digest.",
-                count, MIN_DEPLOY_ITEMS,
+                count, floor,
             )
             return 2
     else:
-        if _digest_item_count() < MIN_DEPLOY_ITEMS:
+        floor = _min_deploy_items(_live_digest_mode())
+        if _digest_item_count() < floor:
             logger.error(
                 "Digest has fewer than %d items; refusing to deploy over the previous digest.",
-                MIN_DEPLOY_ITEMS,
+                floor,
             )
             return 2
     return 0 if _publish_digest() else 1
@@ -3325,7 +3639,11 @@ def _main_inner() -> int:
     parser.add_argument("--dry-run", action="store_true", help="Simulate pipeline without downloading or uploading videos")
     parser.add_argument("--estimate", action="store_true", help="Read-only R2 usage projection for the next digest (no downloads/uploads/purges)")
     parser.add_argument("--force", action="store_true", help="Override the post-mass-follow cooldown guard (fresh-account protection)")
-    parser.add_argument("--limit-per-creator", type=int, default=15, help="Max candidate reels per creator (default: 15; discovery visits at most 5/creator, 6 for food)")
+    parser.add_argument("--limit-per-creator", type=int, default=15, help="Max candidate reels per creator (default: 15; all mode reads up to this many from the first grid page, ranked mode at most 5/creator, 6 for food)")
+    parser.add_argument("--mode", dest="digest_mode", choices=config.DIGEST_MODES, default=None,
+                        help="Digest selection mode: 'all' = every reel in the window, grouped by creator "
+                             "in channel-list order (oldest first), suggested creators last; 'ranked' = legacy "
+                             "fair-share Top-N. Default: DIGEST_MODE config (all).")
     parser.add_argument("--reconcile", nargs="?", const="", default=None, metavar="WEEK",
                         help="Finish parked uploads for WEEK (default: live digest week) without touching Instagram")
     parser.add_argument("--days-back", type=int, default=7, help="Candidate publication window in days (default: 7)")
@@ -3359,6 +3677,9 @@ def _main_inner() -> int:
         mode_source = f"config.COOKIE_FREE_MODE (default={config.COOKIE_FREE_MODE})"
     logger.info("Pipeline mode: %s (source: %s)", "cookie-free" if cookie_free else "cookie-based", mode_source)
     logger.info("DIRECT_STREAM_MODE=%s (env %s)", config.DIRECT_STREAM_MODE, os.getenv("DIRECT_STREAM_MODE", "<unset; branch default>"))
+    digest_mode = args.digest_mode or config.DIGEST_MODE
+    logger.info("Digest mode: %s (source: %s)", digest_mode,
+                "--mode" if args.digest_mode else f"config.DIGEST_MODE (default={config.DIGEST_MODE})")
 
     # Additive interactive following onboarding import
     if args.import_following is not None:
@@ -3473,6 +3794,7 @@ def _main_inner() -> int:
         cookie_free=cookie_free,
         force=args.force,
         skip_email=args.skip_email,
+        digest_mode=digest_mode,
     )
 
 

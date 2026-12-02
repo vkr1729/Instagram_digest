@@ -21,9 +21,10 @@ public struct BookmarksSheet: View {
     @State private var isPurgingStorage: Bool = false
     @State private var errorMessage: String?
     @State private var activePlaybackIndex: Int? = nil
-    @AppStorage("ig_digest_grayscale_mode") private var isGrayscale: Bool = false
+    @AppStorage("ig_digest_grayscale_mode") private var isGrayscale: Bool = true
     @AppStorage("gh_bookmark_repo") private var ghRepo: String = "vkreddy1729-ops/ig-bookmarks"
-    @AppStorage("gh_bookmark_pat") private var ghPAT: String = ""
+    // Keychain-backed (GitHubCredentialStore); loaded in .task, persisted on change.
+    @State private var ghPAT: String = ""
     @State private var showGitHubSyncSheet: Bool = false
     @State private var showFileImporter: Bool = false
     @State private var exportShareItem: IdentifiableShareURL? = nil
@@ -361,10 +362,16 @@ public struct BookmarksSheet: View {
                 }
             }
             .task {
+                ghPAT = GitHubCredentialStore.pat()
                 await refreshLedger()
                 await retryPendingRemoteBookmarks()
                 if DigestDataService.directMode {
                     await GitHubBookmarkSyncService.shared.syncIfNeeded(context: modelContext)
+                }
+            }
+            .onChange(of: ghPAT) { _, newValue in
+                if newValue != GitHubCredentialStore.pat() {
+                    GitHubCredentialStore.setPAT(newValue)
                 }
             }
             .sheet(isPresented: $showGitHubSyncSheet) {
@@ -985,7 +992,7 @@ public struct BookmarkPlayerOverlay: View {
         }
 
         let repo = GitHubBookmarkSyncService.sanitizeRepo(UserDefaults.standard.string(forKey: "gh_bookmark_repo") ?? "vkreddy1729-ops/ig-bookmarks")
-        let pat = UserDefaults.standard.string(forKey: "gh_bookmark_pat") ?? ""
+        let pat = GitHubCredentialStore.pat()
 
         guard !repo.isEmpty, !pat.isEmpty else {
             // No GitHub configured -> Tier 3 Web Fallback
@@ -1037,9 +1044,7 @@ public struct BookmarkPlayerOverlay: View {
 
         var assetOptions: [String: Any] = [:]
         if !isLocal {
-            if #available(iOS 17.0, *) {
-                assetOptions[AVURLAssetOverrideMIMETypeKey] = "video/mp4"
-            }
+            assetOptions[AVURLAssetOverrideMIMETypeKey] = "video/mp4"
             assetOptions["AVURLAssetOutOfBandMIMETypeKey"] = "video/mp4"
         }
         let asset = AVURLAsset(url: mediaURL, options: assetOptions)
@@ -1064,24 +1069,28 @@ public struct BookmarkPlayerOverlay: View {
         bookmarkCurrentTime = 0
 
         endObserverToken = NotificationCenter.default.addObserver(
-            forName: .AVPlayerItemDidPlayToEndTime,
+            forName: AVPlayerItem.didPlayToEndTimeNotification,
             object: item,
             queue: .main
         ) { [weak avPlayer] _ in
-            guard avPlayer != nil else { return }
-            handleVideoEnded()
+            MainActor.assumeIsolated {
+                guard avPlayer != nil else { return }
+                handleVideoEnded()
+            }
         }
 
         if isStoredURL {
             failObserverToken = NotificationCenter.default.addObserver(
-                forName: .AVPlayerItemFailedToPlayToEndTime,
+                forName: AVPlayerItem.failedToPlayToEndTimeNotification,
                 object: item,
                 queue: .main
             ) { [weak avPlayer] _ in
-                guard let avPlayer, avPlayer === self.player else { return }
-                if !self.hasAttemptedTier1_5Fallback {
-                    self.hasAttemptedTier1_5Fallback = true
-                    self.playViaGitHubRelease(for: bookmark)
+                MainActor.assumeIsolated {
+                    guard let avPlayer, avPlayer === self.player else { return }
+                    if !self.hasAttemptedTier1_5Fallback {
+                        self.hasAttemptedTier1_5Fallback = true
+                        self.playViaGitHubRelease(for: bookmark)
+                    }
                 }
             }
 
@@ -1098,12 +1107,14 @@ public struct BookmarkPlayerOverlay: View {
             }
         } else if !isLocal {
             failObserverToken = NotificationCenter.default.addObserver(
-                forName: .AVPlayerItemFailedToPlayToEndTime,
+                forName: AVPlayerItem.failedToPlayToEndTimeNotification,
                 object: item,
                 queue: .main
             ) { [weak avPlayer] _ in
-                guard let avPlayer, avPlayer === self.player else { return }
-                self.handleRemotePlaybackFailure(for: bookmark, playerInstance: avPlayer)
+                MainActor.assumeIsolated {
+                    guard let avPlayer, avPlayer === self.player else { return }
+                    self.handleRemotePlaybackFailure(for: bookmark, playerInstance: avPlayer)
+                }
             }
 
             statusObserver = item.observe(\.status, options: [.new]) { [weak avPlayer] observedItem, _ in

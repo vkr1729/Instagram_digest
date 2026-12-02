@@ -53,8 +53,8 @@ public struct GitHubSyncModal: View {
                     }
                 ) {
                     TextField("owner/repo (e.g. vkreddy1729-ops/ig-bookmarks)", text: $repo)
-                        .autocapitalization(.none)
-                        .disableAutocorrection(true)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled(true)
                         .accessibilityIdentifier("GitHubRepoField")
                 }
                 .listRowBackground(Color.white.opacity(0.08))
@@ -64,8 +64,8 @@ public struct GitHubSyncModal: View {
                     footer: Text("Requires repo / contents read & write permissions.").foregroundColor(.white.opacity(0.4))
                 ) {
                     SecureField("ghp_... or gho_...", text: $pat)
-                        .autocapitalization(.none)
-                        .disableAutocorrection(true)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled(true)
                         .accessibilityIdentifier("GitHubPATField")
                 }
                 .listRowBackground(Color.white.opacity(0.08))

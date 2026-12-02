@@ -58,72 +58,79 @@ public final class AudioSessionCoordinator: Sendable {
     // MARK: - Notifications & Observers
 
     private func setupObservers() {
+        // iOS 27 replaces the began/ended interruption pair with an
+        // inactive notification (carrying who deactivated the session) and a
+        // separate resumption recommendation.
         NotificationCenter.default.addObserver(
-            forName: AVAudioSession.interruptionNotification,
+            forName: AVAudioSession.didBecomeInactiveNotification,
             object: nil,
             queue: .main
-        ) { @MainActor [weak self] notification in
-            self?.handleInterruption(notification: notification)
+        ) { [weak self] notification in
+            MainActor.assumeIsolated { self?.handleDidBecomeInactive(notification: notification) }
+        }
+
+        NotificationCenter.default.addObserver(
+            forName: AVAudioSession.resumptionRecommendationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            MainActor.assumeIsolated { self?.handleResumptionRecommendation(notification: notification) }
         }
 
         NotificationCenter.default.addObserver(
             forName: AVAudioSession.routeChangeNotification,
             object: nil,
             queue: .main
-        ) { @MainActor [weak self] notification in
-            self?.handleRouteChange(notification: notification)
+        ) { [weak self] notification in
+            MainActor.assumeIsolated { self?.handleRouteChange(notification: notification) }
         }
 
         NotificationCenter.default.addObserver(
             forName: AVAudioSession.mediaServicesWereResetNotification,
             object: nil,
             queue: .main
-        ) { @MainActor [weak self] notification in
-            self?.handleMediaServicesReset(notification: notification)
+        ) { [weak self] notification in
+            MainActor.assumeIsolated { self?.handleMediaServicesReset(notification: notification) }
         }
 
         NotificationCenter.default.addObserver(
             forName: AVAudioSession.silenceSecondaryAudioHintNotification,
             object: nil,
             queue: .main
-        ) { @MainActor [weak self] notification in
-            self?.handleSecondaryAudioHint(notification: notification)
+        ) { [weak self] notification in
+            MainActor.assumeIsolated { self?.handleSecondaryAudioHint(notification: notification) }
         }
     }
 
-    private func handleInterruption(notification: Notification) {
-        guard let userInfo = notification.userInfo,
-              let typeValue = userInfo[AVAudioSessionInterruptionTypeKey] as? UInt,
-              let type = AVAudioSession.InterruptionType(rawValue: typeValue) else {
+    private func handleDidBecomeInactive(notification: Notification) {
+        // Our own deactivateSession() also posts this; only a system
+        // deactivation (another app / phone call) is an interruption.
+        if let context = notification.userInfo?[AVAudioSession.deactivationContextKey]
+            as? AVAudioSession.DeactivationContext, context.source == .app {
             return
         }
-
-        switch type {
-        case .began:
-            if interruptionDepth == 0 {
-                wasPlayingBeforeInterruption = AVPlayerPool.shared.isPlaying
-                if wasPlayingBeforeInterruption {
-                    AVPlayerPool.shared.pause()
-                }
+        isSessionActive = false
+        if interruptionDepth == 0 {
+            wasPlayingBeforeInterruption = AVPlayerPool.shared.isPlaying
+            if wasPlayingBeforeInterruption {
+                AVPlayerPool.shared.pause()
             }
-            interruptionDepth += 1
-        case .ended:
-            interruptionDepth = max(0, interruptionDepth - 1)
-            guard interruptionDepth == 0 else { return }
-            guard wasPlayingBeforeInterruption else { return }
-            wasPlayingBeforeInterruption = false
+        }
+        interruptionDepth += 1
+    }
 
-            if let optionsValue = userInfo[AVAudioSessionInterruptionOptionKey] as? UInt {
-                let options = AVAudioSession.InterruptionOptions(rawValue: optionsValue)
-                // Never restart audio from the background (ghost audio); the
-                // pool's foreground handler restores playback on return.
-                if options.contains(.shouldResume),
-                   UIApplication.shared.applicationState == .active {
-                    AVPlayerPool.shared.play()
-                }
-            }
-        @unknown default:
-            break
+    private func handleResumptionRecommendation(notification: Notification) {
+        interruptionDepth = 0
+        guard wasPlayingBeforeInterruption else { return }
+        wasPlayingBeforeInterruption = false
+        guard let context = notification.userInfo?[AVAudioSession.resumptionContextKey]
+                as? AVAudioSession.ResumptionContext else { return }
+        // Never restart audio from the background (ghost audio); the
+        // pool's foreground handler restores playback on return.
+        if context.recommendation == .shouldResume,
+           UIApplication.shared.applicationState == .active {
+            activateSession()
+            AVPlayerPool.shared.play()
         }
     }
 

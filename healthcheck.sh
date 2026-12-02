@@ -4,7 +4,7 @@
 #   1. Python venv + key modules importable
 #   2. Instagram session valid (cookies fresh, sessionid present)
 #   3. R2 reachable + quota headroom for an estimated batch
-#   4. Live digest fresh (< 10 days) with >= MIN_DEPLOY_ITEMS items
+#   4. Live digest fresh (< 10 days) with >= its deploy floor (ranked: MIN_DEPLOY_ITEMS; all mode: >= 1)
 #   5. GitHub Pages serving the current week
 # B27: this is a fail-fast gate — no silent skips. (It is still unwired:
 # run_weekly.sh does not invoke it. Wire it before claiming "gate".)
@@ -70,7 +70,7 @@ except Exception as e:
     print(f"digest unreadable: {e}", file=sys.stderr); sys.exit(1)
 items = d.get("items", [])
 week = d.get("run_date", "?")
-floor = int(config.TOP_DIGEST_COUNT * 0.6)
+floor = 1 if config.digest_mode_of(d) == "all" else int(config.TOP_DIGEST_COUNT * 0.6)
 arch = config.DIGESTS_DIR / f"{week}.json"
 age_days = (time.time() - arch.stat().st_mtime) / 86400 if arch.exists() else 999
 print(f"ok: digest {week} has {len(items)} items (floor {floor}), age {age_days:.1f}d")

@@ -224,13 +224,18 @@ final class InstagramDigestUITests: XCTestCase {
         let collectionView = app.collectionViews["FeedCollectionView"]
         XCTAssertTrue(collectionView.waitForExistence(timeout: 5.0))
 
-        // Swipe up to advance — rank must change.
-        collectionView.swipeUp(velocity: .fast)
-        let advanced = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label != %@", labelBefore),
-            object: rankBadge)
-        XCTAssertEqual(XCTWaiter.wait(for: [advanced], timeout: 5.0), .completed,
-                       "Rank badge must advance after swipe up")
+        // Swipe up to advance — rank must change. A single swipe can be
+        // swallowed on a loaded CI simulator (first-frame player setup), so a
+        // second swipe is allowed; the badge must still advance.
+        var result: XCTWaiter.Result = .timedOut
+        for _ in 0..<2 where result != .completed {
+            collectionView.swipeUp(velocity: .fast)
+            let advanced = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "label != %@", labelBefore),
+                object: rankBadge)
+            result = XCTWaiter.wait(for: [advanced], timeout: 5.0)
+        }
+        XCTAssertEqual(result, .completed, "Rank badge must advance after swipe up")
     }
 
     // MARK: - 9. Watch Timer Pill Format

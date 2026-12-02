@@ -6,7 +6,7 @@ Curate a high-signal, finite weekly batch of the Top 250 Instagram reels across 
 ## Scope
 - **Current module (v1.0 Core Pipeline):**
   1. **Source Ingestion & 30-Day Auto-Sync:** Extract followed accounts directly from your authenticated Chrome browser session (filtering out private personal accounts) with 30-day background refresh and an on-demand dashboard sync button.
-  2. **Fair-Share Viral Ranking:** Rank the weekly Top 250 using a creator-normalized viral velocity algorithm (guarantees ≥1 reel per active creator, caps max 4 per creator to prevent feed takeover).
+  2. **Digest Selection:** Default `DIGEST_MODE=all` — every reel of the week from followed creators, grouped creator-by-creator in channel-list order (oldest first), suggested creators appended last, no cap. Legacy `ranked` mode: rank the weekly Top 250 using a creator-normalized viral velocity algorithm (guarantees ≥1 reel per active creator, caps max 4 per creator to prevent feed takeover).
   3. **R2 Media Sync & 8-Day Rolling Purge:** Download Top 250 MP4s to local disk and upload to Cloudflare R2 free-tier object storage. Enforce a strict 8 GB pre-flight safety guard and automatically purge reels and site archives older than 8 days from both R2 and local storage.
   4. **Variant 1A Instagram-Styled Viewer (PWA & Desktop):**
      - **Clean Video Canvas:** Full-bleed 9:16 vertical video with zero intrusive rectangular boxes or floating plastic buttons obstructing the subject.

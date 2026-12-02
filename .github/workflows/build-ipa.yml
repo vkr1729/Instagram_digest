@@ -44,7 +44,9 @@ jobs:
 
   build-and-test:
     name: Build, Test & Package IPA
-    runs-on: macos-15
+    # GitHub's GA Xcode 27 image (macOS 27, Apple silicon only). The app's
+    # deployment target is iOS 27.0, which Xcode 16 cannot build.
+    runs-on: xcode-27
     timeout-minutes: 90
     permissions:
       contents: read
@@ -55,15 +57,16 @@ jobs:
 
       - name: Select Xcode Version
         run: |
-          if [ -d "/Applications/Xcode_16.4.app" ]; then
-            sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
-          elif [ -d "/Applications/Xcode_16.2.app" ]; then
-            sudo xcode-select -s /Applications/Xcode_16.2.app/Contents/Developer
+          # Newest installed Xcode 27.x (version-sorted), if the image ships several.
+          XC_APP=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$XC_APP" ]; then
+            sudo xcode-select -s "$XC_APP/Contents/Developer"
           fi
           xcode-select -p
           XC_VER=$(xcodebuild -version)
           echo "$XC_VER"
-          echo "$XC_VER" | grep -q 'Xcode 16' || { echo "ERROR: Expected Xcode 16 toolchain"; exit 1; }
+          echo "$XC_VER" | grep -q 'Xcode 27' || { echo "ERROR: Expected Xcode 27 toolchain"; exit 1; }
+          xcodebuild -showsdks | grep -E 'iphoneos27' || { echo "ERROR: iOS 27 SDK missing"; exit 1; }
           sudo xcodebuild -runFirstLaunch || true
 
       - name: Install XcodeGen
@@ -148,9 +151,19 @@ jobs:
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath build \
+            CLANG_ENABLE_CODE_COVERAGE=NO \
+            CLANG_COVERAGE_MAPPING=NO \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO
+
+      - name: Verify Release Binary (iOS 27, no coverage instrumentation)
+        run: |
+          APP_BIN=$(find build/Build/Products/Release-iphoneos/ -maxdepth 2 -path "*.app/InstagramDigest" | head -n 1)
+          vtool -show-build "$APP_BIN" | tee /dev/stderr | grep -q "minos 27.0" || { echo "ERROR: minos is not 27.0"; exit 1; }
+          if otool -l "$APP_BIN" | grep -qE "__llvm_prf|__llvm_covmap"; then
+            echo "ERROR: release binary is coverage-instrumented"; exit 1
+          fi
 
       - name: Package Unsigned IPA
         run: |

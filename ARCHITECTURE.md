@@ -10,8 +10,12 @@
 ## 1. What the system is
 
 Instagram Digest converts an unbounded algorithmic Reels feed into a finite
-weekly briefing: top 250 reels (expandable by +100), ranked by
-creator-normalized viral score, delivered as a zero-dependency static PWA.
+weekly briefing, delivered as a zero-dependency static PWA and a native iOS
+app. Default `DIGEST_MODE=all` (2026-12): every reel posted in the run window
+by followed creators, one creator block after another in `sources.json` order
+(oldest first), then suggested creators the same way — no ranking, no caps,
+natural count. Legacy `DIGEST_MODE=ranked`: top 250 by creator-normalized
+viral score (expandable by +100).
 
 Hard constraints the architecture serves:
 
@@ -35,10 +39,17 @@ Stage contracts:
 1. **Ingest** (`extractor.py`, `cookie_exporter.py`). No login automation;
    reuses the user's Chrome session. Emits candidate reels with
    best-effort metadata.
-2. **Rank** (`ranker.py`). Pure function of candidates + sources. Bayesian-
-   damped viral score, fair-share caps (max 4/creator), one-sided category
-   ceiling (no fixed quotas), guaranteed representation capped at `top_n`,
-   deterministic shuffle. Assigns final ranks.
+2. **Select** (`ranker.py`). Pure functions of candidates + sources.
+   - all mode: `order_all_reels` — creator blocks in `sources.json` order,
+     suggested creators last, oldest-first inside a block; `rank` is just the
+     feed position. Discovery reads up to `--limit-per-creator` reels per grid
+     (pinned included) and enrichment stops per creator at the first
+     non-pinned pre-window reel. Deploy floor is "non-empty", except ad-hoc
+     runs never shrink the live digest. Tier 3 and `--expand` are disabled.
+   - ranked mode: Bayesian-damped viral score, fair-share caps (max
+     4/creator), one-sided category ceiling, guaranteed representation capped
+     at `top_n`, deterministic shuffle. Assigns final ranks.
+   Digests/manifests carry `"mode": "all"`; a missing key means ranked.
 3. **Materialize** (`main.py` + `storage_r2.py`). Downloads, uploads,
    drops unplayables. The digest file is written only after filtering, so
    the manifest never references missing media.

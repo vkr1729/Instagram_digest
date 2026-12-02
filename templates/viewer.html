@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <title>Instagram Digest — Weekly Top {{ items|length if items else 250 }}</title>
+  <title>Instagram Digest — {% if digest_mode == 'all' %}All {{ items|length }} Reels This Week{% else %}Weekly Top {{ items|length if items else 250 }}{% endif %}</title>
 
   <!-- iOS PWA & Home Screen App Icon -->
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -33,7 +33,7 @@
 {% include "partials/styles.css" %}
   </style>
 </head>
-<body>
+<body class="grayscale-mode">
 
   <div class="app-shell" id="appShell">
     <!-- Floating Immersive Mode Toast -->
