@@ -15,13 +15,6 @@
     "archetype": "educational"
   },
   {
-    "handle": "_soniashenoy",
-    "name": "Sonia Shenoy",
-    "category": "finance",
-    "enabled": true,
-    "archetype": "educational"
-  },
-  {
     "handle": "abhiswatchlist",
     "name": "Abhi",
     "category": "entertainment",
@@ -42,7 +35,8 @@
     "name": "Alisha Beotra",
     "category": "finance",
     "enabled": true,
-    "archetype": "educational"
+    "archetype": "educational",
+    "favorite": true
   },
   {
     "handle": "bgandtheboys",
@@ -53,7 +47,7 @@
   },
   {
     "handle": "caitofalltraits",
-    "name": "Caitanya Tan | Actor \u2022 Presenter \u2022 Voiceover Artist \u2022 Creator",
+    "name": "Caitanya Tan | Actor • Presenter • Voiceover Artist • Creator",
     "category": "entertainment",
     "enabled": true,
     "archetype": "lifestyle"
@@ -73,14 +67,6 @@
     "archetype": "educational"
   },
   {
-    "handle": "chalchitratalks",
-    "name": "Chalchitra Talks",
-    "category": "entertainment",
-    "enabled": true,
-    "favorite": true,
-    "archetype": "lifestyle"
-  },
-  {
     "handle": "charankotaru",
     "name": "Charan Kotaru",
     "category": "entertainment",
@@ -90,7 +76,7 @@
   },
   {
     "handle": "cinema.positivity",
-    "name": "Cinema Positivity \u2795",
+    "name": "Cinema Positivity ➕",
     "category": "entertainment",
     "enabled": true,
     "favorite": true,
@@ -120,14 +106,7 @@
   },
   {
     "handle": "dr.finny_cardiologist",
-    "name": "The Heart Doctor\ud83e\udec0\ud83e\ude7a \ud83d\udc8a\ud83c\udfe5",
-    "category": "health",
-    "enabled": true,
-    "archetype": "educational"
-  },
-  {
-    "handle": "dr.raghu_vamsi",
-    "name": "DrRaghu Vamsi",
+    "name": "The Heart Doctor🫀🩺 💊🏥",
     "category": "health",
     "enabled": true,
     "archetype": "educational"
@@ -141,20 +120,6 @@
     "archetype": "educational"
   },
   {
-    "handle": "dr.sujit_telagamsetty",
-    "name": "Sujit Telagamsetty",
-    "category": "health",
-    "enabled": true,
-    "archetype": "educational"
-  },
-  {
-    "handle": "drchatterjee",
-    "name": "Dr Rangan Chatterjee",
-    "category": "health",
-    "enabled": true,
-    "archetype": "educational"
-  },
-  {
     "handle": "drmalharganla",
     "name": "Malhar Ganla",
     "category": "health",
@@ -162,29 +127,8 @@
     "archetype": "educational"
   },
   {
-    "handle": "fictionarybooks",
-    "name": "Fictionary",
-    "category": "niche",
-    "enabled": true,
-    "archetype": "educational"
-  },
-  {
     "handle": "foundmyfitness",
     "name": "Dr. Rhonda Patrick",
-    "category": "health",
-    "enabled": true,
-    "archetype": "educational"
-  },
-  {
-    "handle": "garikipatinarasimharaoofficial",
-    "name": "Sri Garikipati Narasimha Rao",
-    "category": "niche",
-    "enabled": true,
-    "archetype": "educational"
-  },
-  {
-    "handle": "gutfeelingwithdrpal",
-    "name": "Gut Feeling With Dr Pal",
     "category": "health",
     "enabled": true,
     "archetype": "educational"
@@ -213,20 +157,6 @@
     "archetype": "lifestyle"
   },
   {
-    "handle": "itsnehasamuel",
-    "name": "Neha Upadhyay Samuel",
-    "category": "entertainment",
-    "enabled": true,
-    "archetype": "lifestyle"
-  },
-  {
-    "handle": "ji_nitinjoshi",
-    "name": "Nitin Joshi",
-    "category": "finance",
-    "enabled": true,
-    "archetype": "educational"
-  },
-  {
     "handle": "kirtanshahcfp",
     "name": "Kirttan Shah",
     "category": "finance",
@@ -249,20 +179,6 @@
     "archetype": "lifestyle"
   },
   {
-    "handle": "madstryke",
-    "name": "Madstryke",
-    "category": "entertainment",
-    "enabled": true,
-    "archetype": "lifestyle"
-  },
-  {
-    "handle": "mom_in_dubai",
-    "name": "Virdah Javed Khan",
-    "category": "entertainment",
-    "enabled": true,
-    "archetype": "lifestyle"
-  },
-  {
     "handle": "monitormunchies",
     "name": "Murali Maddula",
     "category": "food",
@@ -272,7 +188,7 @@
   },
   {
     "handle": "nonauppal",
-    "name": "nona \u2600\ufe0f",
+    "name": "nona ☀️",
     "category": "niche",
     "enabled": true,
     "archetype": "educational"
@@ -371,23 +287,9 @@
     "archetype": "lifestyle"
   },
   {
-    "handle": "sukhada",
-    "name": "Sukhada Chaudhary",
-    "category": "niche",
-    "enabled": true,
-    "archetype": "educational"
-  },
-  {
     "handle": "thebarbershopwithshantanu",
     "name": "The BarberShop with Shantanu",
     "category": "niche",
-    "enabled": true,
-    "archetype": "educational"
-  },
-  {
-    "handle": "theliverdr",
-    "name": "The Liver Doc (Cyriac Abby Philips)",
-    "category": "health",
     "enabled": true,
     "archetype": "educational"
   },
@@ -434,13 +336,6 @@
     "archetype": "educational"
   },
   {
-    "handle": "vishal.chowhan_",
-    "name": "Vishal Chowhan",
-    "category": "health",
-    "enabled": true,
-    "archetype": "educational"
-  },
-  {
     "handle": "with.prathamesh",
     "name": "Prathamesh Shetty",
     "category": "niche",
@@ -457,13 +352,6 @@
   {
     "handle": "markmanson",
     "name": "markmanson",
-    "category": "entertainment",
-    "enabled": true,
-    "archetype": "lifestyle"
-  },
-  {
-    "handle": "theboardgamist",
-    "name": "theboardgamist",
     "category": "entertainment",
     "enabled": true,
     "archetype": "lifestyle"
@@ -535,7 +423,7 @@
   },
   {
     "handle": "glucosegoddess",
-    "name": "Jessie Inchausp\u00e9",
+    "name": "Jessie Inchauspé",
     "category": "food",
     "enabled": true,
     "favorite": true,
@@ -547,20 +435,6 @@
     "category": "food",
     "enabled": true,
     "archetype": "educational"
-  },
-  {
-    "handle": "dr.pal.manickam",
-    "name": "Dr. Pal Manickam",
-    "category": "food",
-    "enabled": true,
-    "archetype": "educational"
-  },
-  {
-    "handle": "satshyaa",
-    "name": "Satshya Tharien",
-    "category": "entertainment",
-    "enabled": true,
-    "archetype": "lifestyle"
   },
   {
     "handle": "tim.spector",
@@ -629,20 +503,6 @@
     "handle": "zerodhavarsity",
     "name": "Zerodha Varsity",
     "category": "finance",
-    "enabled": true,
-    "archetype": "educational"
-  },
-  {
-    "handle": "the_plant_slant",
-    "name": "Liam Layton",
-    "category": "food",
-    "enabled": true,
-    "archetype": "educational"
-  },
-  {
-    "handle": "nehadeepakshah",
-    "name": "Neha Deepak Shah",
-    "category": "food",
     "enabled": true,
     "archetype": "educational"
   },
